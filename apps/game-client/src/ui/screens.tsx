@@ -156,18 +156,28 @@ export function LobbyBrowser({
   const BET_PRESETS = [5, 10, 25, 100];
 
   return (
-    <div className="screen">
-      <div className="col" style={{ width: "100%", maxWidth: 560 }}>
+    <div className="screen lobby-screen">
+      <div className="lobby-bg" aria-hidden />
+      <div className="col" style={{ width: "100%", maxWidth: 560, position: "relative", zIndex: 1 }}>
+        {/* Chain Ludo brand header */}
+        <div className="brand">
+          <div className="brand-mark">
+            <span className="brand-die">⚂</span>
+            <h1 className="brand-word">
+              CHAIN<span className="brand-accent">LUDO</span>
+            </h1>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <Pill color="var(--accent)">
+              💰 {fmt(snapshot.balances.smartVaultBalance, dec)} {sym}
+            </Pill>
+            <MuteToggle />
+          </div>
+        </div>
+        <div className="brand-tagline">On-chain Ludo. Winner takes the pot. Own the outcome.</div>
+
         <Surface>
           <div className="col">
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <h2 className="title">Chain Ludo</h2>
-              <div className="row" style={{ gap: 8 }}>
-                <Pill>Balance {fmt(snapshot.balances.smartVaultBalance, dec)} {sym}</Pill>
-                <MuteToggle />
-              </div>
-            </div>
-            <span className="muted">PvP lobby — create or join a game. Winner takes the pot.</span>
 
             <div className="col" style={{ gap: 6 }}>
               <span className="muted">Your name</span>
