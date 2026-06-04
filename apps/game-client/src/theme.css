@@ -283,3 +283,22 @@ h2 { margin: 0; }
 .pieces { display: flex; gap: 5px; }
 .pip { width: 11px; height: 11px; border-radius: 999px; border: 1px solid var(--line); box-sizing: border-box; }
 .player-status { font-size: 12px; font-weight: 700; color: var(--accent); }
+
+/* On phones the right-rail panels cover the board — collapse them into a slim
+   top strip of compact chips and push the headline below it. */
+@media (max-width: 560px) {
+  .rail-float {
+    top: 8px; left: 8px; right: 8px; width: auto;
+    flex-direction: row; gap: 6px;
+  }
+  .player-panel { flex: 1 1 0; min-width: 0; padding: 6px 7px; gap: 2px; border-radius: 10px; }
+  .player-panel.dimmed { opacity: 0.85; }
+  .player-top { flex-direction: column; align-items: flex-start; gap: 1px; }
+  .player-id { font-size: 11px; gap: 4px; max-width: 100%; overflow: hidden; white-space: nowrap; }
+  .player-id .swatch { width: 9px; height: 9px; }
+  .you-tag { font-size: 8px; padding: 0 3px; margin-left: 0; }
+  .player-home { font-size: 9px; }
+  .pieces, .player-status { display: none; }
+  .message-box { top: 60px; min-width: 0; max-width: 88%; padding: 7px 14px; }
+  .message-title { font-size: 15px; }
+}
