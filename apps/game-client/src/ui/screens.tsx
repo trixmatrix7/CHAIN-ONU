@@ -118,18 +118,23 @@ export function LobbyBrowser({
   const sym = snapshot.token.symbol ?? "USDC";
   const defaultBuyIn = snapshot.integration.manifest.lobby.defaultBuyIn ?? "10000000";
 
+  const balance = Number(formatUnits(BigInt(snapshot.balances.smartVaultBalance ?? "0"), dec));
   const [creating, setCreating] = useState(false);
   const [seats, setSeats] = useState(4);
   const [turnSec, setTurnSec] = useState(DEFAULT_TURN_SEC);
-  const [buyIn, setBuyIn] = useState(defaultBuyIn);
+  const [bet, setBet] = useState(Number(formatUnits(BigInt(defaultBuyIn), dec)) || 10); // custom buy-in in USDC
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const buyIn = String(Math.round(bet * 10 ** dec)); // USDC → base units
+  const betValid = bet > 0 && bet <= balance;
 
   const open = snapshot.lobbies.items.filter(
     (l) => l.phaseName === "WAITING_FOR_PLAYERS" && !l.players.some((p) => p.isYou),
   );
 
   const create = async () => {
+    if (!betValid) return;
     Sound.preload();
     Sound.play("click");
     setBusy(true);
@@ -148,7 +153,7 @@ export function LobbyBrowser({
     await hostApi.joinLobby({ lobbyId: id });
   };
 
-  const BUYINS = ["5000000", "10000000", "25000000"];
+  const BET_PRESETS = [5, 10, 25, 100];
 
   return (
     <div className="screen">
@@ -231,23 +236,42 @@ export function LobbyBrowser({
                   </div>
                 </div>
                 <div className="col" style={{ gap: 6 }}>
-                  <span className="muted">Buy-in</span>
-                  <div className="row" style={{ gap: 6 }}>
-                    {BUYINS.map((b) => (
-                      <Button key={b} variant={buyIn === b ? "primary" : "ghost"} onClick={() => setBuyIn(b)}>
-                        {fmt(b, dec)} {sym}
+                  <span className="muted">Buy-in per player ({sym}) · balance {balance.toLocaleString()}</span>
+                  <div className="row" style={{ gap: 8 }}>
+                    <div className="bet-field">
+                      <input
+                        className="bet-input"
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={bet}
+                        onChange={(e) => setBet(Math.max(0, Number(e.target.value) || 0))}
+                      />
+                      <span className="bet-suffix">{sym}</span>
+                    </div>
+                    {BET_PRESETS.map((b) => (
+                      <Button key={b} variant={bet === b ? "primary" : "ghost"} onClick={() => setBet(b)}>
+                        {b}
                       </Button>
                     ))}
                   </div>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Pot if full: {(bet * seats).toLocaleString()} {sym} · winner gets {(bet * seats * 0.95).toLocaleString()} {sym} (after 5% fee)
+                  </span>
                 </div>
                 <div className="row" style={{ gap: 10, marginTop: 4 }}>
-                  <Button size="lg" onClick={create} disabled={busy}>
+                  <Button size="lg" onClick={create} disabled={busy || !betValid}>
                     Create &amp; open lobby
                   </Button>
                   <Button variant="ghost" onClick={() => setCreating(false)}>
                     Cancel
                   </Button>
                 </div>
+                {!betValid && (
+                  <span className="muted" style={{ color: "var(--red)" }}>
+                    {bet <= 0 ? "Enter a buy-in above 0." : `Buy-in exceeds your balance (${balance.toLocaleString()} ${sym}).`}
+                  </span>
+                )}
               </div>
             )}
 
@@ -647,7 +671,6 @@ export function MatchScreen({
         <div className="control-left">
           <MuteToggle />
           <Stat label="Pot" value={`${fmt(lobby.pot)} USDC`} color="var(--accent)" />
-          <Stat label="Fee" value={`${(lobby.protocolFeeBps ?? 0) / 100}%`} />
         </div>
 
         <div className="control-center">
@@ -684,27 +707,75 @@ export function ResultScreen({
   lobby: LobbySnapshot;
   youName: string;
 }) {
-  const p = lobby.payout;
-  const winner = p ? p.shareBps.findIndex((s) => s === 10000) : -1;
-  const isYou = winner >= 0 && lobby.players[winner]?.isYou;
-  const winnerName = winner >= 0 ? (buildNames(lobby.players, youName)[winner] ?? "Player") : "Nobody";
-  const color = winner >= 0 ? armColorForActor(lobby.players.length, winner) : "blue";
   useEffect(() => {
     Sound.play("win");
   }, []);
+  const p = lobby.payout;
+  const n = lobby.players.length;
+  const dec = 6;
+  const names = buildNames(lobby.players, youName);
+  const winner = p ? p.shareBps.findIndex((s) => s === 10000) : -1;
+  const iWon = winner >= 0 && !!lobby.players[winner]?.isYou;
+  const state = lobby.raw.gameState ? decodeLudoState(lobby.raw.gameState) : null;
+  const sumProg = (a: number) =>
+    state ? [0, 1, 2, 3].reduce((s, i) => s + Math.max(0, state.progress[a * 4 + i]), 0) : 0;
+
+  // Final standings: winner first, then by pieces home, then total progress.
+  const rows = Array.from({ length: n }, (_, a) => ({
+    a,
+    name: names[a],
+    color: armColorForActor(n, a),
+    home: state ? piecesHome(state, a) : 0,
+    prog: sumProg(a),
+    isYou: !!lobby.players[a]?.isYou,
+  })).sort(
+    (x, y) =>
+      Number(y.a === winner) - Number(x.a === winner) || y.home - x.home || y.prog - x.prog || x.a - y.a,
+  );
+
+  const netPayout = fmt(p?.amounts?.[winner], dec);
+  const backLabel = iWon ? "Your lucky day — let's win again" : "A loser is a winner who never stops trying";
+  const medal = ["🥇", "🥈", "🥉", "4️⃣"];
+
   return (
     <div className="screen">
-      <div className="col center" style={{ maxWidth: 420 }}>
+      <div className="col center" style={{ maxWidth: 460, width: "100%" }}>
         <Surface>
           <div className="col center">
-            <h2 className="title">{isYou ? "You won! 🎉" : `${winnerName} won`}</h2>
-            <span className="row" style={{ gap: 8 }}>
-              <span style={{ width: 16, height: 16, borderRadius: 99, background: hexColor(color) }} />
-              <Stat label="Payout" value={`${fmt(p?.amounts?.[winner])} USDC`} />
-            </span>
-            <span className="muted">Fee: {fmt(p?.feeAmount)} USDC</span>
-            <div style={{ marginTop: 12 }}>
-              <Button onClick={() => hostApi.cancelLobby({ lobbyId: lobby.lobbyId })}>Back to lobby</Button>
+            <h2 className="title">{winner < 0 ? "Game over" : iWon ? "You won! 🎉" : `${names[winner]} won`}</h2>
+
+            <div className="leaderboard">
+              {rows.map((r, idx) => (
+                <div key={r.a} className={`lb-row${idx === 0 ? " lb-win" : ""}${r.isYou ? " lb-you" : ""}`}>
+                  <span className="lb-rank">{medal[idx] ?? idx + 1}</span>
+                  <span className="swatch" style={{ background: hexColor(r.color) }} />
+                  <span className="lb-name">
+                    {r.name}
+                    {r.isYou && <span className="you-tag">you</span>}
+                  </span>
+                  <span className="lb-home">{r.home}/4 home</span>
+                </div>
+              ))}
+            </div>
+
+            {winner >= 0 && (
+              <div className="row" style={{ gap: 16, marginTop: 4 }}>
+                <Stat label="Winner gets" value={`${netPayout} USDC`} color="var(--accent)" />
+                <Stat label="Fee (5%)" value={`${fmt(p?.feeAmount, dec)} USDC`} />
+              </div>
+            )}
+            {iWon && <div className="lb-credit">+{netPayout} USDC credited to your wallet 💸</div>}
+
+            <div style={{ marginTop: 14 }}>
+              <Button
+                size="lg"
+                onClick={() => {
+                  Sound.play("click");
+                  hostApi.cancelLobby({ lobbyId: lobby.lobbyId });
+                }}
+              >
+                {backLabel}
+              </Button>
             </div>
           </div>
         </Surface>

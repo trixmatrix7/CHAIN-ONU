@@ -71,6 +71,8 @@ export class MockHost {
   private onRolloff?: (r: RollOff | null) => void;
   private rolloffId = 0;
   private rolloffHold = false; // true during the opening roll-off (no rolling yet)
+  private balance = 100_000_000n; // YOUR wallet (100 USDC), updated on stake + win
+  private paidOut = false; // guard so a win credits the wallet exactly once
 
   constructor(push: (s: PvpHostSnapshotV1) => void, onRolloff?: (r: RollOff | null) => void) {
     this.push = push;
@@ -200,6 +202,10 @@ export class MockHost {
     this.match = startMatch(rec.maxPlayers, rec.turnSec * 1000);
     this.activeId = id;
     this.myLobbyId = id;
+    // You stake your buy-in when the match starts; the net pot is credited back if you win.
+    const stake = BigInt(rec.buyIn);
+    this.balance = this.balance > stake ? this.balance - stake : 0n;
+    this.paidOut = false;
 
     // Opening roll-off: everyone throws, the highest starts (ties → lowest seat).
     const n = rec.maxPlayers;
@@ -280,8 +286,7 @@ export class MockHost {
         beginAwaitMove(m, die);
         playerMove(m, moves[0].pieceId);
         if (m.winnerActor !== null) {
-          this.setPhase("RESOLVED");
-          this.emit();
+          this.resolveWin();
           return;
         }
         this.setPhase("WAITING_RANDOMNESS");
@@ -294,13 +299,26 @@ export class MockHost {
     }, ROLL_REVEAL_MS);
   }
 
+  /** Settle a finished match: credit the net pot to YOUR wallet if you won, then mark RESOLVED. */
+  private resolveWin() {
+    if (!this.paidOut) {
+      this.paidOut = true;
+      const rec = this.activeRec();
+      if (rec && this.match && this.match.winnerActor === 0) {
+        const pot = BigInt(rec.buyIn) * BigInt(rec.maxPlayers);
+        this.balance += pot - (pot * BigInt(FEE_BPS)) / 10000n; // net payout (pot − 5% fee)
+      }
+    }
+    this.setPhase("RESOLVED");
+    this.emit();
+  }
+
   private loop() {
     const token = ++this.loopToken;
     const m = this.match;
     if (!m) return;
     if (m.winnerActor !== null) {
-      this.setPhase("RESOLVED");
-      this.emit();
+      this.resolveWin();
       return;
     }
 
@@ -377,7 +395,7 @@ export class MockHost {
       integration: { chainId: 8453, slug: "ludo", gameAddress: GAME, manifest: manifest as never },
       wallet: { address: YOU, smartVaultAddress: YOU, status: "ready" },
       token: { symbol: "USDC", decimals: DECIMALS },
-      balances: { smartVaultBalance: "100000000" },
+      balances: { smartVaultBalance: this.balance.toString() },
       protocol: { feeBps: FEE_BPS },
       lobbies: { items: this.lobbies.map((l) => this.lobbyToSnapshot(l)) },
       ui: { locale: "en", theme: "dark" },
