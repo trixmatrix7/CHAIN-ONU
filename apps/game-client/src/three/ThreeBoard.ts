@@ -839,11 +839,25 @@ export class ThreeBoard {
     const key = actor * 4 + pieceId;
     this.pawnTimelines.get(key)?.kill();
 
+    // Captured: knocked off its field → tumble up, spin, then fly home and land in the base.
+    if (fromProg >= 0 && toProg < 0) {
+      const cell = progressToCell(numPlayers, actor, toProg, pieceId);
+      const b = cellToWorld(cell.col, cell.row);
+      const ktl = gsap.timeline({ onComplete: () => this.pawnTimelines.delete(key) });
+      ktl.to(p.position, { y: TILE_TOP + 1.9, duration: 0.32, ease: "power2.out" }, 0); // knocked up
+      ktl.to(p.rotation, { y: p.rotation.y + Math.PI * 3, x: 0.6, duration: 0.95, ease: "power1.out" }, 0); // tumble
+      ktl.to(p.position, { x: b.x, z: b.z, duration: 0.55, ease: "power1.inOut" }, 0.28); // arc home
+      ktl.to(p.position, { y: TILE_TOP, duration: 0.38, ease: "bounce.out" }, ">-0.05"); // land in base
+      ktl.to(p.rotation, { x: 0, duration: 0.25, ease: "power2.out" }, "<"); // settle upright
+      this.pawnTimelines.set(key, ktl);
+      return;
+    }
+
     const steps: number[] = [];
     if (toProg > fromProg && fromProg >= 0) {
       for (let s = fromProg + 1; s <= toProg; s++) steps.push(s); // forward, field by field
     } else {
-      steps.push(toProg); // leave base / capture-return / anything else: single move
+      steps.push(toProg); // leave base / anything else: single move
     }
 
     const tl = gsap.timeline({ onComplete: () => this.pawnTimelines.delete(key) });
