@@ -33,7 +33,12 @@ const BOT_MOVE_DELAY = 1700;
 const FILL_MS = 2600; // a new "player" joins your open lobby this often
 const AUTOSTART_MS = 2200; // after you join someone's lobby, the host starts it
 
-const ROLLOFF_MS = 4600; // "who starts" intro length before the first real turn
+// Opening roll-off pacing — dice stop one after another for suspense (must match RollOffOverlay).
+const RO_FIRST = 1700; // all dice spin, first stops here
+const RO_STEP = 950; // gap between each subsequent stop
+const RO_REVEAL = 700; // pause after the last stop before the winner is announced
+const RO_HOLD = 1900; // how long the winner is shown
+const rolloffMs = (n: number) => RO_FIRST + (n - 1) * RO_STEP + RO_REVEAL + RO_HOLD;
 const ALPH = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const randCode = () => Array.from({ length: 4 }, () => ALPH[Math.floor(Math.random() * ALPH.length)]).join("");
 
@@ -208,7 +213,7 @@ export class MockHost {
     this.matchTimer = setTimeout(() => {
       this.rolloffHold = false;
       this.loop(); // first real turn = the roll-off winner
-    }, ROLLOFF_MS);
+    }, rolloffMs(n) + 250);
   }
 
   private leave(_id?: string) {
