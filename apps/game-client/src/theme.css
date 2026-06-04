@@ -63,6 +63,15 @@ h2 { margin: 0; }
 .brand-accent { color: var(--accent); margin-left: 0.14em; text-shadow: 0 0 26px rgba(215, 255, 58, 0.5); }
 .brand-tagline { color: var(--muted); font-size: 13px; letter-spacing: 0.03em; margin: -2px 0 6px 2px; }
 
+/* On phones the wordmark + status pills can't share one line — stack them cleanly. */
+@media (max-width: 560px) {
+  .brand { flex-wrap: wrap; align-items: center; row-gap: 4px; }
+  .brand-mark { order: 1; }
+  .brand .row { order: 0; width: 100%; flex-wrap: nowrap; justify-content: flex-end; }
+  .brand-die { font-size: 30px; }
+  .brand-word { font-size: clamp(30px, 12vw, 46px); }
+}
+
 /* Match: a full-bleed 3D stage above, full-width control bar below. */
 .match { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .match-stage {
