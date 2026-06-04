@@ -1,0 +1,691 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { formatUnits } from "viem";
+import type { PvpHostApiV1, PvpHostSnapshotV1, LobbySnapshot } from "@pvp-sdk";
+import type { RollOff } from "../mock/mockHost";
+import { Surface, Pill, Button, Stat, MuteToggle, Dice } from "./kit";
+import { BoardCanvas } from "./BoardCanvas";
+import { Sound } from "../sound/sounds";
+import {
+  decodeLudoState,
+  encodeAction,
+  encodeConfig,
+  decodeConfig,
+  DEFAULT_TURN_SEC,
+  ACTION_MOVE,
+  ACTION_SKIP,
+  STAGE_AWAIT_MOVE,
+  type LudoState,
+} from "../game/codec";
+import { legalPieceIds, isYourTurn, piecesHome } from "../game/clientRules";
+import { armColorForActor, COLOR_HEX } from "../pixi/boardLayout";
+
+const fmt = (raw?: string, dec = 6) => (raw ? Number(formatUnits(BigInt(raw), dec)).toLocaleString() : "0");
+const hexColor = (c: string) => "#" + COLOR_HEX[c as keyof typeof COLOR_HEX].toString(16).padStart(6, "0");
+// Realistic opponent names, picked deterministically per address so they stay stable.
+const BOT_NAMES = [
+  "Mia", "Leo", "Nora", "Finn", "Luca", "Emma", "Jonas", "Sara",
+  "Ben", "Lia", "Theo", "Mara", "Nico", "Ela", "Kai", "Ada",
+  "Ravi", "Yuki", "Omar", "Zoe", "Ivan", "Tara", "Hugo", "Nina",
+];
+function botName(addr?: string): string {
+  if (!addr) return "Player";
+  let h = 0;
+  for (let i = 0; i < addr.length; i++) h = (h * 31 + addr.charCodeAt(i)) >>> 0;
+  return BOT_NAMES[h % BOT_NAMES.length];
+}
+/** Names for all players in a lobby: your chosen name + stable opponent names, de-duplicated so no
+ * two players in the same match share a name (collisions bump to the next free name). */
+function buildNames(players: Array<{ address?: string; isYou?: boolean }>, youName: string): string[] {
+  const used = new Set<string>();
+  return players.map((p) => {
+    if (p?.isYou) {
+      used.add(youName);
+      return youName;
+    }
+    let n = botName(p?.address);
+    if (used.has(n)) {
+      const start = BOT_NAMES.indexOf(n);
+      for (let k = 1; k <= BOT_NAMES.length; k++) {
+        const cand = BOT_NAMES[(start + k) % BOT_NAMES.length];
+        if (!used.has(cand)) {
+          n = cand;
+          break;
+        }
+      }
+    }
+    used.add(n);
+    return n;
+  });
+}
+
+/** Selectable character skins (Mini Characters, CC0). Files in /assets/3d/chars + previews. */
+export const SKINS = ["male-a", "male-b", "male-c", "female-a", "female-b", "female-c"];
+const skinLabel = (s: string) => s.replace("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const ROUND_LENGTHS = [15, 30, 60]; // seconds per turn ("round length")
+const MAPS: Array<{ key: string; label: string; swatch: string }> = [
+  { key: "meadow", label: "Meadow", swatch: "#4caf50" },
+  { key: "snow", label: "Snow", swatch: "#dbe7f5" },
+  { key: "desert", label: "Desert", swatch: "#e3c486" },
+  { key: "tropical", label: "Tropical", swatch: "#1f93c4" },
+  { key: "autumn", label: "Autumn", swatch: "#c0813a" },
+  { key: "graveyard", label: "Spooky", swatch: "#6a7a8a" },
+];
+
+function SkinPicker({ skin, setSkin }: { skin: string; setSkin: (s: string) => void }) {
+  return (
+    <div className="col" style={{ gap: 8 }}>
+      <span className="muted">Your character:</span>
+      <div className="row" style={{ gap: 8 }}>
+        {SKINS.map((s) => (
+          <button
+            key={s}
+            className={`skin-chip${skin === s ? " active" : ""}`}
+            title={skinLabel(s)}
+            onClick={() => {
+              setSkin(s);
+              Sound.play("click");
+            }}
+          >
+            <img src={`/assets/chars-preview/${s}.png`} alt={skinLabel(s)} width={42} height={42} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Lobby browser: create a lobby, join by code, or join an open one. */
+export function LobbyBrowser({
+  hostApi,
+  snapshot,
+  skin,
+  setSkin,
+  name,
+  setName,
+  theme,
+  setTheme,
+}: {
+  hostApi: PvpHostApiV1;
+  snapshot: PvpHostSnapshotV1;
+  skin: string;
+  setSkin: (s: string) => void;
+  name: string;
+  setName: (n: string) => void;
+  theme: string;
+  setTheme: (t: string) => void;
+}) {
+  const dec = snapshot.token.decimals ?? 6;
+  const sym = snapshot.token.symbol ?? "USDC";
+  const defaultBuyIn = snapshot.integration.manifest.lobby.defaultBuyIn ?? "10000000";
+
+  const [creating, setCreating] = useState(false);
+  const [seats, setSeats] = useState(4);
+  const [turnSec, setTurnSec] = useState(DEFAULT_TURN_SEC);
+  const [buyIn, setBuyIn] = useState(defaultBuyIn);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const open = snapshot.lobbies.items.filter(
+    (l) => l.phaseName === "WAITING_FOR_PLAYERS" && !l.players.some((p) => p.isYou),
+  );
+
+  const create = async () => {
+    Sound.preload();
+    Sound.play("click");
+    setBusy(true);
+    await hostApi.createLobby({ buyIn, maxPlayers: seats, config: encodeConfig(turnSec) });
+  };
+  const quickPlay = async () => {
+    Sound.preload();
+    Sound.play("click");
+    setBusy(true);
+    const { lobbyId } = await hostApi.createLobby({ buyIn: defaultBuyIn, maxPlayers: 4, config: encodeConfig(turnSec) });
+    await hostApi.startLobby({ lobbyId });
+  };
+  const join = async (id: string) => {
+    Sound.preload();
+    Sound.play("click");
+    await hostApi.joinLobby({ lobbyId: id });
+  };
+
+  const BUYINS = ["5000000", "10000000", "25000000"];
+
+  return (
+    <div className="screen">
+      <div className="col" style={{ width: "100%", maxWidth: 560 }}>
+        <Surface>
+          <div className="col">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h2 className="title">Chain Ludo</h2>
+              <div className="row" style={{ gap: 8 }}>
+                <Pill>Balance {fmt(snapshot.balances.smartVaultBalance, dec)} {sym}</Pill>
+                <MuteToggle />
+              </div>
+            </div>
+            <span className="muted">PvP lobby — create or join a game. Winner takes the pot.</span>
+
+            <div className="col" style={{ gap: 6 }}>
+              <span className="muted">Your name</span>
+              <input
+                className="name-input"
+                value={name}
+                maxLength={14}
+                placeholder="Pick a display name"
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+
+            <SkinPicker skin={skin} setSkin={setSkin} />
+
+            <div className="col" style={{ gap: 6 }}>
+              <span className="muted">Map</span>
+              <div className="row" style={{ gap: 6 }}>
+                {MAPS.map((m) => (
+                  <button
+                    key={m.key}
+                    className={`map-chip${theme === m.key ? " active" : ""}`}
+                    onClick={() => {
+                      setTheme(m.key);
+                      Sound.play("click");
+                    }}
+                  >
+                    <span className="swatch" style={{ background: m.swatch }} />
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Create / quick play */}
+            {!creating ? (
+              <div className="row" style={{ gap: 10, marginTop: 4 }}>
+                <Button size="lg" onClick={() => { setCreating(true); Sound.play("click"); }}>
+                  Create lobby
+                </Button>
+                <Button variant="ghost" onClick={quickPlay} disabled={busy}>
+                  Quick Play vs bots
+                </Button>
+              </div>
+            ) : (
+              <div className="lobby-form col" style={{ gap: 10 }}>
+                <div className="row" style={{ gap: 16 }}>
+                  <div className="col" style={{ gap: 6 }}>
+                    <span className="muted">Players</span>
+                    <div className="row" style={{ gap: 6 }}>
+                      {[2, 3, 4].map((n) => (
+                        <Button key={n} variant={seats === n ? "primary" : "ghost"} onClick={() => setSeats(n)}>
+                          {n}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="col" style={{ gap: 6 }}>
+                    <span className="muted">Round length</span>
+                    <div className="row" style={{ gap: 6 }}>
+                      {ROUND_LENGTHS.map((s) => (
+                        <Button key={s} variant={turnSec === s ? "primary" : "ghost"} onClick={() => setTurnSec(s)}>
+                          {s}s
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="col" style={{ gap: 6 }}>
+                  <span className="muted">Buy-in</span>
+                  <div className="row" style={{ gap: 6 }}>
+                    {BUYINS.map((b) => (
+                      <Button key={b} variant={buyIn === b ? "primary" : "ghost"} onClick={() => setBuyIn(b)}>
+                        {fmt(b, dec)} {sym}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 10, marginTop: 4 }}>
+                  <Button size="lg" onClick={create} disabled={busy}>
+                    Create &amp; open lobby
+                  </Button>
+                  <Button variant="ghost" onClick={() => setCreating(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Join by code */}
+            <div className="col" style={{ gap: 6, marginTop: 4 }}>
+              <span className="muted">Join by code</span>
+              <div className="row" style={{ gap: 8 }}>
+                <input
+                  className="code-input"
+                  value={code}
+                  maxLength={4}
+                  placeholder="e.g. K7Q2"
+                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                />
+                <Button onClick={() => join(code)} disabled={code.trim().length < 3}>
+                  Join
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Surface>
+
+        {/* Open lobbies */}
+        <Surface>
+          <div className="col" style={{ gap: 8 }}>
+            <span className="muted">Open lobbies ({open.length})</span>
+            {open.length === 0 && <span className="muted">No open lobbies — create one above.</span>}
+            {open.map((l) => (
+              <div key={l.lobbyId} className="lobby-row">
+                <span className="lobby-code">{l.lobbyId}</span>
+                <span className="col" style={{ gap: 2 }}>
+                  <span style={{ fontWeight: 700 }}>
+                    {l.players.length}/{l.maxPlayers} players · {fmt(l.buyIn, dec)} {sym}
+                  </span>
+                  <span className="muted">
+                    host {botName(l.creator)} · {decodeConfig(l.raw.config)}s/turn
+                  </span>
+                </span>
+                <Button onClick={() => join(l.lobbyId)}>Join</Button>
+              </div>
+            ))}
+          </div>
+        </Surface>
+      </div>
+    </div>
+  );
+}
+
+/** Waiting room for the lobby you're in: shareable code, seats, start / leave. */
+export function WaitingRoom({
+  hostApi,
+  snapshot,
+  lobby,
+  youName,
+}: {
+  hostApi: PvpHostApiV1;
+  snapshot: PvpHostSnapshotV1;
+  lobby: LobbySnapshot;
+  youName: string;
+}) {
+  const dec = snapshot.token.decimals ?? 6;
+  const sym = snapshot.token.symbol ?? "USDC";
+  const max = lobby.maxPlayers ?? 4;
+  const turnSec = decodeConfig(lobby.raw.config);
+  const youAddr = lobby.players.find((p) => p.isYou)?.address;
+  const isCreator = !!youAddr && lobby.creator === youAddr;
+  const seatColors = ["red", "yellow", "green", "blue"] as const;
+  const names = buildNames(lobby.players, youName);
+
+  const start = async () => {
+    Sound.play("click");
+    await hostApi.startLobby({ lobbyId: lobby.lobbyId });
+  };
+  const leave = async () => {
+    Sound.play("click");
+    await hostApi.leaveLobby({ lobbyId: lobby.lobbyId });
+  };
+
+  return (
+    <div className="screen">
+      <div className="col center" style={{ maxWidth: 460 }}>
+        <Surface>
+          <div className="col center">
+            <span className="muted">Share this code to invite players</span>
+            <div className="lobby-code-big">{lobby.lobbyId}</div>
+            <div className="row" style={{ marginTop: 6 }}>
+              <Stat label="Buy-in" value={`${fmt(lobby.buyIn, dec)} ${sym}`} />
+              <Stat label="Pot" value={`${fmt(lobby.pot, dec)} ${sym}`} color="var(--accent)" />
+              <Stat label="Round" value={`${turnSec}s`} />
+            </div>
+
+            <div className="seat-grid" style={{ marginTop: 12 }}>
+              {Array.from({ length: max }, (_, i) => {
+                const p = lobby.players[i];
+                const color = hexColor(seatColors[i]);
+                return (
+                  <div key={i} className={`seat${p ? " filled" : ""}`} style={p ? { borderColor: color } : undefined}>
+                    <span className="swatch" style={{ background: color }} />
+                    {p ? names[i] : "Waiting…"}
+                  </div>
+                );
+              })}
+            </div>
+
+            <span className="muted" style={{ marginTop: 8 }}>
+              {isCreator
+                ? "Start when ready — empty seats are filled by bots (local demo)."
+                : "Waiting for the host to start…"}
+            </span>
+
+            <div className="row" style={{ marginTop: 12 }}>
+              {isCreator && (
+                <Button size="lg" onClick={start} disabled={(lobby.players.length ?? 0) < 1}>
+                  Start game
+                </Button>
+              )}
+              <Button variant="ghost" onClick={leave}>
+                Leave
+              </Button>
+            </div>
+          </div>
+        </Surface>
+      </div>
+    </div>
+  );
+}
+
+/** One card per player in the right rail: color, name, home progress, and live status when active. */
+function PlayerPanel({
+  actor,
+  state,
+  name,
+  isYou,
+  active,
+  rolling,
+  awaitingMove,
+}: {
+  actor: number;
+  state: LudoState;
+  name: string;
+  isYou?: boolean;
+  active: boolean;
+  rolling: boolean;
+  awaitingMove: boolean;
+}) {
+  const color = armColorForActor(state.numPlayers, actor);
+  const home = piecesHome(state, actor);
+  const base = actor * 4;
+  const status = active ? (rolling ? "Rolling…" : awaitingMove ? (isYou ? "Your move" : "Choosing…") : "") : "";
+
+  return (
+    <div className={`player-panel${active ? " active" : ""}${!active ? " dimmed" : ""}`}>
+      <div className="player-top">
+        <span className="player-id">
+          <span className="swatch" style={{ background: hexColor(color) }} />
+          {name}
+          {isYou && <span className="you-tag">you</span>}
+        </span>
+        <span className="player-home">{home}/4 home</span>
+      </div>
+      <div className="pieces">
+        {[0, 1, 2, 3].map((i) => {
+          const prog = state.progress[base + i];
+          const atHome = prog >= 40;
+          const onTrack = prog >= 0 && prog < 40;
+          return (
+            <span
+              key={i}
+              className="pip"
+              style={{
+                background: atHome ? hexColor(color) : onTrack ? "var(--surface-2)" : "transparent",
+                borderColor: atHome ? hexColor(color) : "var(--line)",
+              }}
+            />
+          );
+        })}
+      </div>
+      {status && <span className="player-status">{status}</span>}
+    </div>
+  );
+}
+
+/** Opening "who starts" sequence: everyone rolls, then the winner is announced. */
+function RollOffOverlay({ rolloff, names, numPlayers }: { rolloff: RollOff; names: string[]; numPlayers: number }) {
+  const [phase, setPhase] = useState<"roll" | "reveal" | "done">("roll");
+  useEffect(() => {
+    setPhase("roll");
+    Sound.play("dice");
+    const t1 = setTimeout(() => {
+      setPhase("reveal");
+      Sound.play("turn");
+    }, 2200);
+    const t2 = setTimeout(() => setPhase("done"), 4400);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [rolloff.id]);
+  if (phase === "done") return null;
+  const winnerName = names[rolloff.winner] ?? "Player";
+  const winnerColor = hexColor(armColorForActor(numPlayers, rolloff.winner));
+  return (
+    <div className="rolloff">
+      <div className="rolloff-card">
+        <div className="rolloff-title">Welcome!</div>
+        <div className="rolloff-sub">Every player throws to see who starts</div>
+        <div className="rolloff-players">
+          {rolloff.rolls.slice(0, numPlayers).map((r, i) => {
+            const color = hexColor(armColorForActor(numPlayers, i));
+            const win = phase === "reveal" && i === rolloff.winner;
+            return (
+              <div key={i} className={`rolloff-player${win ? " win" : ""}`} style={win ? { borderColor: color } : undefined}>
+                <Dice value={r} rolling={phase === "roll"} size={42} />
+                <span className="rolloff-name">
+                  <span className="swatch" style={{ background: color }} /> {names[i]}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {phase === "reveal" && (
+          <div className="rolloff-winner" style={{ color: winnerColor }}>
+            {winnerName} begins!
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function MatchScreen({
+  hostApi,
+  lobby,
+  rollDice,
+  skins,
+  youName,
+  theme,
+  rolloff,
+}: {
+  hostApi: PvpHostApiV1;
+  lobby: LobbySnapshot;
+  rollDice?: () => void;
+  skins: string[];
+  youName: string;
+  theme: string;
+  rolloff: RollOff | null;
+}) {
+  const lobbyId = lobby.lobbyId;
+  const gameState = lobby.raw.gameState!;
+  // Memoised on the encoded state / players so the 250ms countdown re-render doesn't churn the board.
+  const state = useMemo(() => decodeLudoState(gameState), [gameState]);
+  const yourActor = Math.max(0, lobby.players.findIndex((p) => p.isYou));
+  const isMyActor = state.currentActor === yourActor;
+  const rolling = lobby.phaseName === "WAITING_RANDOMNESS";
+  const roll = state.lastRoll; // 0 while waiting to roll, >0 once the roll is revealed
+  const waitingToRoll = rolling && roll === 0;
+  const revealing = rolling && roll > 0;
+  const awaitingMove = state.stage === STAGE_AWAIT_MOVE;
+  const yourTurn = isYourTurn(state, yourActor);
+  const legal = useMemo(
+    () => (yourTurn ? legalPieceIds(state, yourActor, state.pendingRoll) : []),
+    [state, yourActor, yourTurn],
+  );
+  const turnColor = armColorForActor(state.numPlayers, state.currentActor);
+  const playersKey = lobby.players.map((p) => p.address).join(",");
+  const names = useMemo(
+    () => buildNames(lobby.players.slice(0, state.numPlayers), youName),
+    [playersKey, state.numPlayers, youName],
+  );
+  const turnName = names[state.currentActor] ?? "Player";
+
+  const submit = useCallback(
+    (pieceId: number) => hostApi.submitAction({ lobbyId, actionData: encodeAction(ACTION_MOVE, pieceId) }),
+    [hostApi, lobbyId],
+  );
+  const skip = useCallback(
+    () => hostApi.submitAction({ lobbyId, actionData: encodeAction(ACTION_SKIP, 0) }),
+    [hostApi, lobbyId],
+  );
+
+  // Soft turn countdown (only meaningful while a player must choose a move).
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const ms = Number(state.deadline) * 1000 - Date.now();
+      setLeft(Math.max(0, Math.ceil(ms / 1000)));
+    }, 250);
+    return () => clearInterval(t);
+  }, [state.deadline]);
+
+  // Chime once when it becomes your turn to act (roll or move).
+  const myTurnCue = isMyActor && (waitingToRoll || yourTurn);
+  useEffect(() => {
+    if (myTurnCue) Sound.play("turn");
+  }, [myTurnCue]);
+
+  const canRoll = isMyActor && waitingToRoll;
+  const skipAvailable = awaitingMove && !isMyActor && left === 0;
+
+  // Headline (top message box): whose turn, or the rolled number once it's revealed.
+  const headline =
+    roll > 0 && (revealing || awaitingMove)
+      ? isMyActor
+        ? `You rolled a ${roll}`
+        : `${turnName} rolled a ${roll}`
+      : isMyActor
+        ? "Your turn"
+        : `${turnName}'s turn`;
+
+  // Action prompt (bottom-centre): what to do right now.
+  let prompt: string;
+  if (canRoll) prompt = "Roll the dice";
+  else if (waitingToRoll) prompt = `${turnName} is rolling…`;
+  else if (revealing) prompt = isMyActor ? "Reading your options…" : "Reading the dice…";
+  else if (yourTurn) prompt = "Tap a highlighted figure to move it";
+  else if (awaitingMove)
+    prompt = skipAvailable ? "Turn stalled — anyone may skip it" : `${turnName} is choosing a move`;
+  else prompt = "";
+
+  return (
+    <div className="match">
+      <div className="match-stage">
+        <BoardCanvas
+          state={state}
+          yourActor={yourActor}
+          yourTurn={yourTurn}
+          legal={legal}
+          onPiece={submit}
+          skins={skins}
+          names={names}
+          theme={theme}
+        />
+
+        {rolloff && <RollOffOverlay rolloff={rolloff} names={names} numPlayers={state.numPlayers} />}
+
+        <div key={headline} className="message-box" style={{ borderColor: hexColor(turnColor) }}>
+          <span className="message-title" style={{ color: hexColor(turnColor) }}>
+            {headline}
+          </span>
+        </div>
+
+        <div className="rail rail-float">
+          {Array.from({ length: state.numPlayers }, (_, a) => (
+            <PlayerPanel
+              key={a}
+              actor={a}
+              state={state}
+              name={names[a]}
+              isYou={lobby.players[a]?.isYou}
+              active={a === state.currentActor}
+              rolling={rolling}
+              awaitingMove={awaitingMove}
+            />
+          ))}
+        </div>
+
+        {/* Floating roll affordance in the lower third — the 3D die flies onto the board on click. */}
+        {canRoll && rollDice && (
+          <button
+            className="roll-fab"
+            onClick={() => {
+              Sound.play("click");
+              rollDice();
+            }}
+          >
+            <span className="roll-fab-die">🎲</span> Roll the dice
+          </button>
+        )}
+
+        <span className="stage-hint">Drag to rotate · scroll to zoom</span>
+      </div>
+
+      <div className="control-bar">
+        <div className="control-left">
+          <MuteToggle />
+          <Stat label="Pot" value={`${fmt(lobby.pot)} USDC`} color="var(--accent)" />
+          <Stat label="Fee" value={`${(lobby.protocolFeeBps ?? 0) / 100}%`} />
+        </div>
+
+        <div className="control-center">
+          <span className="prompt" style={{ color: isMyActor ? hexColor(turnColor) : "var(--text)" }}>
+            {prompt}
+          </span>
+          {awaitingMove && left > 0 && <Pill>⏱ {left}s</Pill>}
+        </div>
+
+        <div className="control-right">
+          {skipAvailable && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                Sound.play("click");
+                skip();
+              }}
+            >
+              Skip turn
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ResultScreen({
+  hostApi,
+  lobby,
+  youName,
+}: {
+  hostApi: PvpHostApiV1;
+  lobby: LobbySnapshot;
+  youName: string;
+}) {
+  const p = lobby.payout;
+  const winner = p ? p.shareBps.findIndex((s) => s === 10000) : -1;
+  const isYou = winner >= 0 && lobby.players[winner]?.isYou;
+  const winnerName = winner >= 0 ? (buildNames(lobby.players, youName)[winner] ?? "Player") : "Nobody";
+  const color = winner >= 0 ? armColorForActor(lobby.players.length, winner) : "blue";
+  useEffect(() => {
+    Sound.play("win");
+  }, []);
+  return (
+    <div className="screen">
+      <div className="col center" style={{ maxWidth: 420 }}>
+        <Surface>
+          <div className="col center">
+            <h2 className="title">{isYou ? "You won! 🎉" : `${winnerName} won`}</h2>
+            <span className="row" style={{ gap: 8 }}>
+              <span style={{ width: 16, height: 16, borderRadius: 99, background: hexColor(color) }} />
+              <Stat label="Payout" value={`${fmt(p?.amounts?.[winner])} USDC`} />
+            </span>
+            <span className="muted">Fee: {fmt(p?.feeAmount)} USDC</span>
+            <div style={{ marginTop: 12 }}>
+              <Button onClick={() => hostApi.cancelLobby({ lobbyId: lobby.lobbyId })}>Back to lobby</Button>
+            </div>
+          </div>
+        </Surface>
+      </div>
+    </div>
+  );
+}

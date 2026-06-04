@@ -1,0 +1,12 @@
+node_modules/
+dist/
+out/
+.vite/
+.turbo/
+*.log
+.DS_Store
+
+# The engine is consumed PREBUILT via the @engine alias, so its dist must stay in the repo
+# (lets Vercel build the game-client without building the engine package).
+!packages/ludo-engine/dist/
+!packages/ludo-engine/dist/**
