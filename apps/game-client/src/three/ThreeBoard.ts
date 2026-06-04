@@ -795,22 +795,22 @@ export class ThreeBoard {
     this.scene.add(die);
   }
 
-  /** The die's resting spot for `actor`: just outside their base cluster, in their own corner. The
-   * four corners are rotations of one another, so the spot is naturally mirrored per player. */
+  /** The die's resting spot for `actor`: the same inboard diagonal-grass spot as the default
+   * DIE_LAND, but rotated into this player's corner (so it never sits on the base figures). The four
+   * corners are rotations of one another, so the spot is naturally mirrored per player. */
   private dieCornerFor(numPlayers: number, actor: number): { x: number; z: number } {
     const arm = startOffset(numPlayers, actor) / 10;
     const cells = BASE_ARMS[arm] ?? BASE_ARMS[0];
-    let x = 0;
-    let z = 0;
+    // Use the base cluster only to pick the corner DIRECTION, then place the die at the original
+    // diagonal grass radius (well inboard of the figures).
+    let cx = 0;
+    let cz = 0;
     for (const c of cells) {
       const w = cellToWorld(c.col, c.row);
-      x += w.x;
-      z += w.z;
+      cx += w.x;
+      cz += w.z;
     }
-    x /= cells.length;
-    z /= cells.length;
-    const k = 1.22; // nudge outward onto the grass beside the base
-    return { x: x * k, z: z * k };
+    return { x: Math.sign(cx || 1) * DIE_LAND.x, z: Math.sign(cz || 1) * DIE_LAND.z };
   }
 
   /** Spin the die energetically IN PLACE (hovering over `at`), decelerating onto `face`. */
