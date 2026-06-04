@@ -717,9 +717,6 @@ export function ResultScreen({
   lobby: LobbySnapshot;
   youName: string;
 }) {
-  useEffect(() => {
-    Sound.play("win");
-  }, []);
   const p = lobby.payout;
   const n = lobby.players.length;
   const dec = 6;

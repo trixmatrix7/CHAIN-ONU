@@ -726,7 +726,8 @@ export class ThreeBoard {
     if (state.lastRoll !== this.shownRoll) {
       if (state.lastRoll > 0) {
         if (this.introActive) this.finishIntro(); // a roll happened → snap the intro to the end
-        this.rollDie(state.lastRoll);
+        // Roll in the active player's own corner so it's obvious whose turn it is.
+        this.rollDie(state.lastRoll, this.dieCornerFor(state.numPlayers, state.currentActor));
       } else this.hideDie();
       this.shownRoll = state.lastRoll;
     }
@@ -794,8 +795,26 @@ export class ThreeBoard {
     this.scene.add(die);
   }
 
-  /** Spin the die energetically IN PLACE (hovering over the board), decelerating onto `face`. */
-  private rollDie(face: number) {
+  /** The die's resting spot for `actor`: just outside their base cluster, in their own corner. The
+   * four corners are rotations of one another, so the spot is naturally mirrored per player. */
+  private dieCornerFor(numPlayers: number, actor: number): { x: number; z: number } {
+    const arm = startOffset(numPlayers, actor) / 10;
+    const cells = BASE_ARMS[arm] ?? BASE_ARMS[0];
+    let x = 0;
+    let z = 0;
+    for (const c of cells) {
+      const w = cellToWorld(c.col, c.row);
+      x += w.x;
+      z += w.z;
+    }
+    x /= cells.length;
+    z /= cells.length;
+    const k = 1.22; // nudge outward onto the grass beside the base
+    return { x: x * k, z: z * k };
+  }
+
+  /** Spin the die energetically IN PLACE (hovering over `at`), decelerating onto `face`. */
+  private rollDie(face: number, at: { x: number; z: number } = DIE_LAND) {
     const die = this.die;
     if (!die || !DIE_FACE_EULER[face]) return;
     gsap.killTweensOf(die.position);
@@ -803,7 +822,7 @@ export class ThreeBoard {
     Sound.play("dice");
     die.visible = true;
     const hoverY = TILE_TOP + 1.4;
-    die.position.set(DIE_LAND.x, hoverY + 0.5, DIE_LAND.z);
+    die.position.set(at.x, hoverY + 0.5, at.z);
     die.rotation.set(Math.PI * 0.5, Math.PI * 0.3, Math.PI * 0.25);
     const [ex, ez] = DIE_FACE_EULER[face];
     const tl = gsap.timeline();
