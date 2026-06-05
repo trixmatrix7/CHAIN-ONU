@@ -135,6 +135,7 @@ contract LudoGame is IPvpGameV1 {
       chosen = _bestPiece(s, s.currentActor, die);
     } else if (kind == ACTION_MOVE) {
       if (player != ctx.players[s.currentActor].player) revert Ludo__NotYourTurn();
+      if (pieceId >= PIECES) revert Ludo__IllegalMove(); // reject out-of-range ids (no foreign-slot access)
       (bool legal, , ) = _pieceTarget(s, s.currentActor, pieceId, die);
       if (!legal) revert Ludo__IllegalMove();
       chosen = pieceId;
@@ -246,6 +247,7 @@ contract LudoGame is IPvpGameV1 {
     uint8 pieceId,
     uint8 roll
   ) internal pure returns (bool legal, int8 target, bool leavesBase) {
+    if (pieceId >= PIECES) return (false, 0, false); // guard: never index another actor's slot
     int8 prog = s.progress[actor * 4 + pieceId];
     if (prog == IN_BASE) {
       if (roll != DIE_FACES) return (false, 0, false); // need a 6 to leave base

@@ -236,6 +236,20 @@ contract LudoGameTest is Test {
     assertEq(ns.progress[0], int8(8)); // best move auto-played (5 -> 8), player not forfeited
   }
 
+  function test_MoveForeignPieceId_Reverts() public {
+    // Current actor 0 tries pieceId 4 (== seat 1's piece 0 slot). Must be rejected, not applied.
+    LudoGame.LudoState memory s = _freshState(4);
+    s.progress[0] = 5; // seat 0 active
+    s.progress[4] = 7; // seat 1 piece 0 on the track (a tempting foreign slot)
+    s.pendingRoll = 3;
+    s.stage = 1;
+    s.currentActor = 0;
+    s.deadline = uint64(block.timestamp + 100);
+    LobbyContext memory c = _ctx(four, abi.encode(s));
+    vm.expectRevert(LudoGame.Ludo__IllegalMove.selector);
+    game.onPlayerAction(c, four[0], abi.encode(uint8(0), uint8(4))); // out-of-range pieceId
+  }
+
   function test_SixGrantsExtraTurn() public {
     LudoGame.LudoState memory s = _freshState(4);
     s.progress[0] = 5;
