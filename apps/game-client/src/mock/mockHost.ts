@@ -36,16 +36,24 @@ const AUTOSTART_MS = 2200; // after you join someone's lobby, the host starts it
 // Opening roll-off pacing — dice stop one after another for suspense (must match RollOffOverlay).
 const RO_FIRST = 1700; // all dice spin, first stops here
 const RO_STEP = 950; // gap between each subsequent stop
-const RO_REVEAL = 700; // pause after the last stop before the winner is announced
+const RO_REVEAL = 700; // pause after the last stop before the round result
+const RO_TIE_HOLD = 1500; // "it's a tie — roll again" pause between rounds
 const RO_HOLD = 1900; // how long the winner is shown
-const rolloffMs = (n: number) => RO_FIRST + (n - 1) * RO_STEP + RO_REVEAL + RO_HOLD;
+const roundMs = (k: number) => RO_FIRST + (k - 1) * RO_STEP + RO_REVEAL;
+const rolloffMs = (rounds: RollOffRound[]) =>
+  rounds.reduce((s, r) => s + roundMs(r.actors.length), 0) + (rounds.length - 1) * RO_TIE_HOLD + RO_HOLD;
 const ALPH = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const randCode = () => Array.from({ length: 4 }, () => ALPH[Math.floor(Math.random() * ALPH.length)]).join("");
 
-/** Result of the opening roll-off: each actor's die + the winning actor index. */
+/** One throw round: the seats still in contention and the die each of them rolled (parallel arrays). */
+export interface RollOffRound {
+  actors: number[];
+  rolls: number[];
+}
+/** Opening roll-off: one or more rounds (ties re-roll) and the final winning actor index. */
 export interface RollOff {
   id: number;
-  rolls: number[];
+  rounds: RollOffRound[];
   winner: number;
 }
 
@@ -207,19 +215,31 @@ export class MockHost {
     this.balance = this.balance > stake ? this.balance - stake : 0n;
     this.paidOut = false;
 
-    // Opening roll-off: everyone throws, the highest starts (ties → lowest seat).
+    // Opening roll-off: everyone throws; the highest starts. On a tie for the highest, ONLY the tied
+    // players throw again, repeating until a single clear winner remains.
     const n = rec.maxPlayers;
-    const rolls = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * 6));
-    let winner = 0;
-    for (let i = 1; i < n; i++) if (rolls[i] > rolls[winner]) winner = i;
+    const rounds: RollOffRound[] = [];
+    let contenders = Array.from({ length: n }, (_, i) => i);
+    let winner = contenders[0];
+    while (true) {
+      const rolls = contenders.map(() => 1 + Math.floor(Math.random() * 6));
+      rounds.push({ actors: [...contenders], rolls });
+      const max = Math.max(...rolls);
+      const top = contenders.filter((_, i) => rolls[i] === max);
+      if (top.length === 1) {
+        winner = top[0];
+        break;
+      }
+      contenders = top; // tie → exactly these players re-roll
+    }
     this.match.es.currentSeatIndex = winner;
     this.rolloffHold = true;
-    this.onRolloff?.({ id: ++this.rolloffId, rolls, winner });
+    this.onRolloff?.({ id: ++this.rolloffId, rounds, winner });
     this.emit();
     this.matchTimer = setTimeout(() => {
       this.rolloffHold = false;
       this.loop(); // first real turn = the roll-off winner
-    }, rolloffMs(n) + 250);
+    }, rolloffMs(rounds) + 250);
   }
 
   private leave(_id?: string) {

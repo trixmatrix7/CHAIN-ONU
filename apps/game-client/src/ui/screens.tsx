@@ -464,68 +464,96 @@ function PlayerPanel({
   );
 }
 
-/** Opening "who starts" sequence: dice spin, then STOP one after another for suspense, then the
- * winner is announced. Timing must match the mock's rolloffMs() so the first turn waits for it. */
+/** Opening "who starts" sequence: each round the dice spin then STOP one after another for suspense.
+ * If the top roll is tied, only the tied players roll again, round after round, until one wins.
+ * Timing must match the mock's rolloffMs() so the first real turn waits for it. */
 const RO_FIRST = 1700; // first die stops
 const RO_STEP = 950; // gap between each subsequent stop
-const RO_REVEAL = 700; // pause after the last stop before announcing
+const RO_REVEAL = 700; // pause after the last stop before the round result
+const RO_TIE_HOLD = 1500; // "it's a tie — roll again" pause between rounds
 function RollOffOverlay({ rolloff, names, numPlayers }: { rolloff: RollOff; names: string[]; numPlayers: number }) {
-  const n = numPlayers;
-  const [settled, setSettled] = useState(0); // how many dice have stopped (in seat order)
-  const [revealed, setRevealed] = useState(false);
+  const rounds = rolloff.rounds;
+  const total = rounds.length;
+  const [roundIdx, setRoundIdx] = useState(0);
+  const [settled, setSettled] = useState(0); // dice stopped in the current round
+  const [revealed, setRevealed] = useState(false); // current round fully shown
   const [done, setDone] = useState(false);
   useEffect(() => {
+    setRoundIdx(0);
     setSettled(0);
     setRevealed(false);
     setDone(false);
-    Sound.play("dice");
     const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let i = 0; i < n; i++) {
+    let t = 0;
+    rounds.forEach((round, ri) => {
+      const k = round.actors.length;
+      const isFinal = ri === total - 1;
       timers.push(
         setTimeout(() => {
-          setSettled(i + 1);
-          Sound.play("dice", 0.5); // a clack as each die lands
-        }, RO_FIRST + i * RO_STEP),
+          setRoundIdx(ri);
+          setSettled(0);
+          setRevealed(false);
+          Sound.play("dice");
+        }, t),
       );
-    }
-    const lastStop = RO_FIRST + (n - 1) * RO_STEP;
-    timers.push(
-      setTimeout(() => {
-        setRevealed(true);
-        Sound.play("turn");
-      }, lastStop + RO_REVEAL),
-    );
-    timers.push(setTimeout(() => setDone(true), lastStop + RO_REVEAL + 1900));
+      for (let i = 0; i < k; i++) {
+        timers.push(
+          setTimeout(() => {
+            setSettled(i + 1);
+            Sound.play("dice", 0.5); // a clack as each die lands
+          }, t + RO_FIRST + i * RO_STEP),
+        );
+      }
+      const reveal = t + RO_FIRST + (k - 1) * RO_STEP + RO_REVEAL;
+      timers.push(
+        setTimeout(() => {
+          setRevealed(true);
+          Sound.play(isFinal ? "turn" : "dice", 0.6);
+        }, reveal),
+      );
+      t = reveal + (isFinal ? 0 : RO_TIE_HOLD);
+    });
+    timers.push(setTimeout(() => setDone(true), t + 1900));
     return () => timers.forEach(clearTimeout);
-  }, [rolloff.id, n]);
-  if (done) return null;
+  }, [rolloff.id, total]);
+  if (done || !total) return null;
+  const round = rounds[roundIdx] ?? rounds[0];
+  const isFinal = roundIdx === total - 1;
+  const isTieBreak = roundIdx > 0;
   const winnerName = names[rolloff.winner] ?? "Player";
   const winnerColor = hexColor(armColorForActor(numPlayers, rolloff.winner));
+  const sub = revealed
+    ? isFinal
+      ? "Highest roll starts"
+      : "It's a tie — those players roll again!"
+    : isTieBreak
+      ? "Same number — roll again…"
+      : "Every player throws to see who starts…";
   return (
     <div className="rolloff">
       <div className="rolloff-card">
-        <div className="rolloff-title">Welcome!</div>
-        <div className="rolloff-sub">{revealed ? "Highest roll starts" : "Every player throws to see who starts…"}</div>
+        <div className="rolloff-title">{isTieBreak ? "Tie-break!" : "Welcome!"}</div>
+        <div className="rolloff-sub">{sub}</div>
         <div className="rolloff-players">
-          {rolloff.rolls.slice(0, numPlayers).map((r, i) => {
-            const color = hexColor(armColorForActor(numPlayers, i));
-            const win = revealed && i === rolloff.winner;
+          {round.actors.map((actor, i) => {
+            const color = hexColor(armColorForActor(numPlayers, actor));
+            const win = revealed && isFinal && actor === rolloff.winner;
             const stillRolling = i >= settled;
             return (
               <div
-                key={i}
+                key={actor}
                 className={`rolloff-player${win ? " win" : ""}${!stillRolling && !revealed ? " stopped" : ""}`}
                 style={win ? { borderColor: color } : undefined}
               >
-                <Dice value={r} rolling={stillRolling} size={42} />
+                <Dice value={round.rolls[i]} rolling={stillRolling} size={42} />
                 <span className="rolloff-name">
-                  <span className="swatch" style={{ background: color }} /> {names[i]}
+                  <span className="swatch" style={{ background: color }} /> {names[actor]}
                 </span>
               </div>
             );
           })}
         </div>
-        {revealed && (
+        {revealed && isFinal && (
           <div className="rolloff-winner" style={{ color: winnerColor }}>
             {winnerName} begins!
           </div>
