@@ -24,8 +24,24 @@ export function App() {
   if (!snapshot || !hostApi) {
     return (
       <div className="shell">
-        <div className="screen">
-          <span className="muted">Connecting to host…</span>
+        <div className="screen lobby-screen">
+          <div className="lobby-bg" aria-hidden />
+          {debug && !debug.active ? (
+            <div className="col center" style={{ gap: 14, position: "relative", zIndex: 1 }}>
+              <h1 className="brand-word" style={{ fontSize: "clamp(34px,9vw,54px)" }}>
+                CHAIN<span className="brand-accent">LUDO</span>
+              </h1>
+              <span className="muted">No live host here — this is the standalone demo.</span>
+              <button className="demo-cta" onClick={debug.startMock}>
+                🎲 Play vs bots
+              </button>
+              <span className="muted" style={{ fontSize: 12, maxWidth: 320, textAlign: "center" }}>
+                Real on-chain games run inside chain.wtf. This page just lets you try the game vs bots.
+              </span>
+            </div>
+          ) : (
+            <span className="muted" style={{ position: "relative", zIndex: 1 }}>Connecting to host…</span>
+          )}
         </div>
         <DebugConsole debug={debug} />
       </div>

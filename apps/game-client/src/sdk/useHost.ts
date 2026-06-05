@@ -14,10 +14,11 @@ export interface DebugControls {
  * ALL authority lives on-chain / in the host — per-roll randomness, move validation, escrow, the
  * protocol fee and payouts. This client only renders snapshots and submits the player's action.
  *
- * Local dev: a debug console can load `MockHost`, which merely *imitates* what the smart contract
- * would return (same rules, same encoded bytes) so you can play vs bots without a chain. It is
- * dynamically imported behind `import.meta.env.DEV`, so it is tree-shaken out of production builds
- * and can never run on a hosted server.
+ * Standalone / dev: when there is NO real host (the app is the top window — local dev or the Vercel
+ * URL opened directly), a "Play vs bots" demo can load `MockHost`, which merely *imitates* what the
+ * smart contract would return (same rules, same encoded bytes). It is dynamically imported and only
+ * offered when `window.parent === window`; embedded inside chain.wtf the real host always wins and
+ * the demo never appears, so the on-chain path is never affected.
  */
 export function useHost() {
   const [snapshot, setSnapshot] = useState<PvpHostSnapshotV1 | null>(null);
@@ -51,9 +52,13 @@ export function useHost() {
     };
   }, [mockActive]);
 
-  // DEV-ONLY debug console. `import.meta.env.DEV` is statically false in production, so this whole
-  // branch (and the dynamic mock import inside it) is removed from the production bundle.
-  const debug: DebugControls | undefined = import.meta.env.DEV
+  // The vs-bots mock is offered ONLY when there is no real host to break: in local dev, or when the
+  // app is the TOP window (opened standalone, e.g. the Vercel URL directly — not embedded in
+  // chain.wtf). Inside the chain.wtf iframe `window.parent !== window`, so this is false, the real
+  // host is used, and the demo path never appears — the on-chain integration is untouched.
+  const standalone = typeof window !== "undefined" && window.parent === window && window.top === window;
+  const demoAllowed = import.meta.env.DEV || standalone;
+  const debug: DebugControls | undefined = demoAllowed
     ? {
         active: mockActive,
         startMock: async () => {
