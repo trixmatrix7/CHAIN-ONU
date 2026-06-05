@@ -358,29 +358,21 @@ export class ThreeBoard {
 
   /** A soft round island (not a chopped hex block): rounded grass top with a gentle outward slope,
    * a dirt band, and a rock mound that tapers smoothly to a point below. */
-  /** Clip planes that trim scenery to the round island: a 48-sided prism at the grass rim (so props
-   * are sliced cleanly at the circle edge) plus a floor just under the disk (no overhang below it). */
+  /** Scenery clip: ONLY a floor just under the disk so nothing pokes out below the island. We keep
+   * props full-width on purpose (a little side overhang past the rim looks better than sliced wedges). */
   private buildSceneryClip(): THREE.Plane[] {
-    const R = 10.0; // inside the grass top (radius 10.4) so every cut lands on green, no rim overhang
-    const N = 48; // sides — high enough to read as a smooth circular cut
-    const planes: THREE.Plane[] = [];
-    for (let i = 0; i < N; i++) {
-      const t = (i / N) * Math.PI * 2;
-      // Inward-facing normal: keep fragments whose radius along this direction is ≤ R.
-      planes.push(new THREE.Plane(new THREE.Vector3(-Math.cos(t), 0, -Math.sin(t)), R));
-    }
-    // Floor: keep y ≥ disk underside so nothing pokes out below the island.
-    planes.push(new THREE.Plane(new THREE.Vector3(0, 1, 0), 1.0 - SURFACE_Y));
-    return planes;
+    // Keep y ≥ disk underside; props that would dip below the island get trimmed flush, not the sides.
+    return [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1.0 - SURFACE_Y)];
   }
 
   private buildMesa() {
     const SEG = 72; // round silhouette, no hard corners
     const th = this.theme;
 
-    // Rock mound — smooth-shaded, tapering to a narrow base so it reads as a floating hill, not a cut cylinder.
+    // Rock mound — smooth-shaded, tapering to a narrow base so it reads as a floating hill, not a cut
+    // cylinder. Wide enough (top ≈ 12) that the outer peaks sit FULLY on the island, no overhang.
     const rock = new THREE.Mesh(
-      new THREE.CylinderGeometry(10.2, 3.4, 6.5, SEG, 1),
+      new THREE.CylinderGeometry(12.0, 4.0, 6.5, SEG, 1),
       new THREE.MeshStandardMaterial({ color: th.rock, roughness: 1 }),
     );
     rock.position.y = SURFACE_Y - 0.2 - 3.25;
@@ -390,7 +382,7 @@ export class ThreeBoard {
 
     // Dirt band sloping inward beneath the grass.
     const dirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(10.7, 10.0, 0.8, SEG, 1),
+      new THREE.CylinderGeometry(12.55, 11.7, 0.8, SEG, 1),
       new THREE.MeshStandardMaterial({ color: th.dirt, roughness: 1 }),
     );
     dirt.position.y = SURFACE_Y - 0.2 - 0.4;
@@ -399,7 +391,7 @@ export class ThreeBoard {
 
     // Surface top — slightly wider at the bottom so the rim slopes out instead of a vertical cut.
     const grass = new THREE.Mesh(
-      new THREE.CylinderGeometry(10.4, 10.9, 0.5, SEG, 1),
+      new THREE.CylinderGeometry(12.2, 12.8, 0.5, SEG, 1),
       new THREE.MeshStandardMaterial({ color: th.grass, roughness: 0.95 }),
     );
     grass.position.y = SURFACE_Y - 0.25;
@@ -427,7 +419,7 @@ export class ThreeBoard {
     const N = 9;
     for (let i = 0; i < N; i++) {
       const a = i * 2.399;
-      const r = 13 + (i % 4) * 2.6; // out in the water, clear of the island (radius ~10.6)
+      const r = 15 + (i % 4) * 2.6; // out in the water, clear of the island (radius ~12.2)
       const sz = 1.6 + (i % 3) * 0.9;
       const floe = new THREE.Mesh(new THREE.CylinderGeometry(sz, sz * 0.85, 0.4, 6), floeMat);
       const y = SURFACE_Y - 1.8;
@@ -621,8 +613,7 @@ export class ThreeBoard {
         m.material = mat;
       }
     });
-    // Cut the prop to the island: slice it at the round edge + below the disk (world-space planes).
-    // Render DoubleSide so the sliced cross-section reads as solid instead of a see-through hole.
+    // Keep props from poking out below the island (floor clip only — full width is intentional).
     obj.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
@@ -630,7 +621,6 @@ export class ThreeBoard {
       for (const mm of mats) {
         mm.clippingPlanes = this.sceneryClip;
         mm.clipShadows = true;
-        mm.side = THREE.DoubleSide;
       }
     });
     const box2 = new THREE.Box3().setFromObject(obj);
