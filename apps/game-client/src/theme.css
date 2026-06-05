@@ -301,6 +301,23 @@ h2 { margin: 0; }
 .pip { width: 11px; height: 11px; border-radius: 999px; border: 1px solid var(--line); box-sizing: border-box; }
 .player-status { font-size: 12px; font-weight: 700; color: var(--accent); }
 
+/* Local-dev debug console (never rendered in production builds). */
+.debug-console {
+  position: fixed; left: 12px; bottom: 12px; z-index: 50;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 10px;
+  background: rgba(21, 23, 27, 0.92); border: 1px dashed var(--accent); backdrop-filter: blur(6px);
+}
+.debug-tag {
+  font: 800 10px ui-monospace, monospace; letter-spacing: 0.1em;
+  color: var(--accent-ink); background: var(--accent); border-radius: 5px; padding: 2px 5px;
+}
+.debug-btn {
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+  border-radius: 8px; padding: 6px 10px; font-weight: 700; font-size: 12px; cursor: pointer;
+}
+.debug-btn:hover { border-color: var(--accent); }
+
 /* On phones the right-rail panels cover the board — collapse them into a slim
    top strip of compact chips and push the headline below it. */
 @media (max-width: 560px) {

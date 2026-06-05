@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useHost } from "./sdk/useHost";
 import { LobbyBrowser, WaitingRoom, MatchScreen, ResultScreen, SKINS } from "./ui/screens";
+import { DebugConsole } from "./ui/DebugConsole";
 
 /** Per-actor skins: the human's pick first, bots get the remaining skins deterministically. */
 function skinsForMatch(human: string, n: number): string[] {
@@ -9,7 +10,7 @@ function skinsForMatch(human: string, n: number): string[] {
 }
 
 export function App() {
-  const { snapshot, hostApi, rollDice, rolloff } = useHost();
+  const { snapshot, hostApi, rollDice, rolloff, debug } = useHost();
   const [skin, setSkin] = useState(SKINS[0]);
   const [name, setName] = useState("");
   const [theme, setTheme] = useState("meadow");
@@ -26,6 +27,7 @@ export function App() {
         <div className="screen">
           <span className="muted">Connecting to host…</span>
         </div>
+        <DebugConsole debug={debug} />
       </div>
     );
   }
@@ -71,5 +73,10 @@ export function App() {
     );
   }
 
-  return <div className="shell">{screen}</div>;
+  return (
+    <div className="shell">
+      {screen}
+      <DebugConsole debug={debug} />
+    </div>
+  );
 }
