@@ -361,7 +361,7 @@ export class ThreeBoard {
   /** Clip planes that trim scenery to the round island: a 48-sided prism at the grass rim (so props
    * are sliced cleanly at the circle edge) plus a floor just under the disk (no overhang below it). */
   private buildSceneryClip(): THREE.Plane[] {
-    const R = 10.6; // grass-rim radius (matches buildMesa)
+    const R = 10.0; // inside the grass top (radius 10.4) so every cut lands on green, no rim overhang
     const N = 48; // sides — high enough to read as a smooth circular cut
     const planes: THREE.Plane[] = [];
     for (let i = 0; i < N; i++) {
@@ -622,6 +622,7 @@ export class ThreeBoard {
       }
     });
     // Cut the prop to the island: slice it at the round edge + below the disk (world-space planes).
+    // Render DoubleSide so the sliced cross-section reads as solid instead of a see-through hole.
     obj.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
@@ -629,6 +630,7 @@ export class ThreeBoard {
       for (const mm of mats) {
         mm.clippingPlanes = this.sceneryClip;
         mm.clipShadows = true;
+        mm.side = THREE.DoubleSide;
       }
     });
     const box2 = new THREE.Box3().setFromObject(obj);
