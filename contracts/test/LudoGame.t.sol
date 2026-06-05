@@ -189,13 +189,14 @@ contract LudoGameTest is Test {
 
   function test_Win_ResolvesWinnerTakeAll() public {
     LudoGame.LudoState memory s = _freshState(4);
-    // seat 1 has all four home except one piece at 42, rolling a 1 lands it home → win
+    // seat 1 has three pieces parked in the home column (40,41,42) and the last still on the track;
+    // moving it into the only free home cell (43) fills the column → all four home → win.
     s.progress[4] = 40;
     s.progress[5] = 41;
-    s.progress[6] = 43;
-    s.progress[7] = 42;
+    s.progress[6] = 42;
+    s.progress[7] = 38;
     s.currentActor = 1;
-    s.pendingRoll = 1; // 42 -> 43
+    s.pendingRoll = 5; // 38 -> 43 (last free home cell)
     s.stage = 1;
     s.deadline = uint64(block.timestamp + 100);
     LobbyContext memory c = _ctx(four, abi.encode(s));
