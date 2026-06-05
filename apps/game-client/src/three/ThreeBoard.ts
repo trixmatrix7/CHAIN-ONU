@@ -372,7 +372,7 @@ export class ThreeBoard {
     // Rock mound — smooth-shaded, tapering to a narrow base so it reads as a floating hill, not a cut
     // cylinder. Wide enough (top ≈ 12) that the outer peaks sit FULLY on the island, no overhang.
     const rock = new THREE.Mesh(
-      new THREE.CylinderGeometry(12.0, 4.0, 6.5, SEG, 1),
+      new THREE.CylinderGeometry(12.5, 4.2, 6.5, SEG, 1),
       new THREE.MeshStandardMaterial({ color: th.rock, roughness: 1 }),
     );
     rock.position.y = SURFACE_Y - 0.2 - 3.25;
@@ -382,7 +382,7 @@ export class ThreeBoard {
 
     // Dirt band sloping inward beneath the grass.
     const dirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(12.55, 11.7, 0.8, SEG, 1),
+      new THREE.CylinderGeometry(13.1, 12.2, 0.8, SEG, 1),
       new THREE.MeshStandardMaterial({ color: th.dirt, roughness: 1 }),
     );
     dirt.position.y = SURFACE_Y - 0.2 - 0.4;
@@ -391,7 +391,7 @@ export class ThreeBoard {
 
     // Surface top — slightly wider at the bottom so the rim slopes out instead of a vertical cut.
     const grass = new THREE.Mesh(
-      new THREE.CylinderGeometry(12.2, 12.8, 0.5, SEG, 1),
+      new THREE.CylinderGeometry(12.7, 13.3, 0.5, SEG, 1),
       new THREE.MeshStandardMaterial({ color: th.grass, roughness: 0.95 }),
     );
     grass.position.y = SURFACE_Y - 0.25;
