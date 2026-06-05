@@ -224,6 +224,7 @@ export class ThreeBoard {
   private pawnProgress = new Map<number, number>(); // last rendered progress per pawn
   private pawnTimelines = new Map<number, gsap.core.Timeline>();
   private numPlayers = 4;
+  private sceneryClip: THREE.Plane[] = []; // cut props at the round island edge + below the disk
 
   private arrows: THREE.Object3D[] = []; // pool of turn indicators — one parked over each legal pawn
   private die: THREE.Mesh | null = null; // 3D die that rolls onto the board
@@ -256,6 +257,8 @@ export class ThreeBoard {
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.localClippingEnabled = true; // per-material clipping for the scenery cut
+    this.sceneryClip = this.buildSceneryClip();
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.touchAction = "none";
 
@@ -355,6 +358,22 @@ export class ThreeBoard {
 
   /** A soft round island (not a chopped hex block): rounded grass top with a gentle outward slope,
    * a dirt band, and a rock mound that tapers smoothly to a point below. */
+  /** Clip planes that trim scenery to the round island: a 48-sided prism at the grass rim (so props
+   * are sliced cleanly at the circle edge) plus a floor just under the disk (no overhang below it). */
+  private buildSceneryClip(): THREE.Plane[] {
+    const R = 10.6; // grass-rim radius (matches buildMesa)
+    const N = 48; // sides — high enough to read as a smooth circular cut
+    const planes: THREE.Plane[] = [];
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * Math.PI * 2;
+      // Inward-facing normal: keep fragments whose radius along this direction is ≤ R.
+      planes.push(new THREE.Plane(new THREE.Vector3(-Math.cos(t), 0, -Math.sin(t)), R));
+    }
+    // Floor: keep y ≥ disk underside so nothing pokes out below the island.
+    planes.push(new THREE.Plane(new THREE.Vector3(0, 1, 0), 1.0 - SURFACE_Y));
+    return planes;
+  }
+
   private buildMesa() {
     const SEG = 72; // round silhouette, no hard corners
     const th = this.theme;
@@ -600,6 +619,16 @@ export class ThreeBoard {
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
         mat.color.setHex(prop.tint); // multiplies the colormap → re-tints the model
         m.material = mat;
+      }
+    });
+    // Cut the prop to the island: slice it at the round edge + below the disk (world-space planes).
+    obj.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mm of mats) {
+        mm.clippingPlanes = this.sceneryClip;
+        mm.clipShadows = true;
       }
     });
     const box2 = new THREE.Box3().setFromObject(obj);
