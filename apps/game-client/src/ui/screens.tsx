@@ -61,18 +61,17 @@ function buildNames(players: Array<{ address?: string; isYou?: boolean }>, youNa
 export const SKINS = ["male-a", "male-b", "male-c", "female-a", "female-b", "female-c"];
 const skinLabel = (s: string) => s.replace("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const ROUND_LENGTHS = [5, 10, 20]; // seconds per turn ("round length")
-type MapInfo = { key: string; label: string; swatch: string; sky: string; ground: string; peak: string; desc: string };
-const MAPS: MapInfo[] = [
-  { key: "meadow", label: "Meadow", swatch: "#4caf50", sky: "#bfe3ff", ground: "#4caf50", peak: "#9aa6b2", desc: "Sunny green hills" },
-  { key: "snow", label: "Snow", swatch: "#dbe7f5", sky: "#cfe5ff", ground: "#e7f0fb", peak: "#a9c4e6", desc: "Frozen lake & pines" },
-  { key: "desert", label: "Desert", swatch: "#e3c486", sky: "#ffe6ad", ground: "#e3c486", peak: "#c79a52", desc: "Sunbaked dunes & cacti" },
-  { key: "tropical", label: "Tropical", swatch: "#1f93c4", sky: "#aef0ff", ground: "#36b06a", peak: "#1f93c4", desc: "Island in a turquoise sea" },
-  { key: "autumn", label: "Autumn", swatch: "#c0813a", sky: "#ffd6a0", ground: "#7fae46", peak: "#c0813a", desc: "Golden autumn woods" },
-  { key: "graveyard", label: "Spooky", swatch: "#6a7a8a", sky: "#2b3340", ground: "#46525e", peak: "#6a7a8a", desc: "Foggy graveyard at night" },
+const MAPS: Array<{ key: string; label: string; swatch: string }> = [
+  { key: "meadow", label: "Meadow", swatch: "#4caf50" },
+  { key: "snow", label: "Snow", swatch: "#dbe7f5" },
+  { key: "desert", label: "Desert", swatch: "#e3c486" },
+  { key: "tropical", label: "Tropical", swatch: "#1f93c4" },
+  { key: "autumn", label: "Autumn", swatch: "#c0813a" },
+  { key: "graveyard", label: "Spooky", swatch: "#6a7a8a" },
 ];
 
-/** What the desktop hover-preview window is currently showing. */
-type Preview = { kind: "skin"; key: string } | { kind: "map"; key: string };
+/** What the desktop hover-preview window is currently showing (character only). */
+type Preview = { kind: "skin"; key: string };
 
 function SkinPicker({
   skin,
@@ -107,27 +106,12 @@ function SkinPicker({
   );
 }
 
-/** Desktop-only floating preview window for the hovered character or map. */
+/** Desktop-only floating preview window for the hovered character. */
 function LobbyPreview({ preview }: { preview: Preview }) {
-  if (preview.kind === "skin") {
-    return (
-      <div className="lobby-preview">
-        <img className="preview-char" src={`/assets/chars-preview/${preview.key}.png`} alt={skinLabel(preview.key)} />
-        <div className="preview-label">{skinLabel(preview.key)}</div>
-      </div>
-    );
-  }
-  const m = MAPS.find((x) => x.key === preview.key) ?? MAPS[0];
   return (
     <div className="lobby-preview">
-      <div className="preview-scene" style={{ background: `linear-gradient(180deg, ${m.sky} 0%, ${m.sky} 52%, ${m.ground} 52%, ${m.ground} 100%)` }}>
-        <span className="preview-sun" />
-        <span className="preview-peak preview-peak-l" style={{ borderBottomColor: m.peak }} />
-        <span className="preview-peak preview-peak-r" style={{ borderBottomColor: m.peak }} />
-        <span className="preview-disk" style={{ background: m.ground }} />
-      </div>
-      <div className="preview-label">{m.label}</div>
-      <div className="preview-desc">{m.desc}</div>
+      <img className="preview-char" src={`/assets/chars-preview/${preview.key}.png`} alt={skinLabel(preview.key)} />
+      <div className="preview-label">{skinLabel(preview.key)}</div>
     </div>
   );
 }
@@ -233,8 +217,6 @@ export function LobbyBrowser({
                   <button
                     key={m.key}
                     className={`map-chip${theme === m.key ? " active" : ""}`}
-                    onMouseEnter={() => setPreview({ kind: "map", key: m.key })}
-                    onMouseLeave={() => setPreview(null)}
                     onClick={() => {
                       setTheme(m.key);
                       Sound.play("click");
