@@ -140,13 +140,6 @@ export function LobbyBrowser({
     setBusy(true);
     await hostApi.createLobby({ buyIn, maxPlayers: seats, config: encodeConfig(turnSec) });
   };
-  const quickPlay = async () => {
-    Sound.preload();
-    Sound.play("click");
-    setBusy(true);
-    const { lobbyId } = await hostApi.createLobby({ buyIn: defaultBuyIn, maxPlayers: 4, config: encodeConfig(turnSec) });
-    await hostApi.startLobby({ lobbyId });
-  };
   const join = async (id: string) => {
     Sound.preload();
     Sound.play("click");
@@ -211,14 +204,11 @@ export function LobbyBrowser({
               </div>
             </div>
 
-            {/* Create / quick play */}
+            {/* Create lobby */}
             {!creating ? (
               <div className="row" style={{ gap: 10, marginTop: 4 }}>
                 <Button size="lg" onClick={() => { setCreating(true); Sound.play("click"); }}>
                   Create lobby
-                </Button>
-                <Button variant="ghost" onClick={quickPlay} disabled={busy}>
-                  Quick Play vs bots
                 </Button>
               </div>
             ) : (
@@ -769,7 +759,6 @@ export function ResultScreen({
   );
 
   const netPayout = fmt(p?.amounts?.[winner], dec);
-  const backLabel = iWon ? "Your lucky day — let's win again" : "A loser is a winner who never stops trying";
   const medal = ["🥇", "🥈", "🥉", "4️⃣"];
 
   return (
@@ -809,7 +798,7 @@ export function ResultScreen({
                   hostApi.cancelLobby({ lobbyId: lobby.lobbyId });
                 }}
               >
-                {backLabel}
+                Back to lobby
               </Button>
             </div>
           </div>
