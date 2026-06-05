@@ -10,7 +10,6 @@ import {
   encodeAction,
   encodeConfig,
   decodeConfig,
-  DEFAULT_TURN_SEC,
   ACTION_MOVE,
   ACTION_SKIP,
   STAGE_AWAIT_MOVE,
@@ -61,17 +60,29 @@ function buildNames(players: Array<{ address?: string; isYou?: boolean }>, youNa
 /** Selectable character skins (Mini Characters, CC0). Files in /assets/3d/chars + previews. */
 export const SKINS = ["male-a", "male-b", "male-c", "female-a", "female-b", "female-c"];
 const skinLabel = (s: string) => s.replace("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
-const ROUND_LENGTHS = [15, 30, 60]; // seconds per turn ("round length")
-const MAPS: Array<{ key: string; label: string; swatch: string }> = [
-  { key: "meadow", label: "Meadow", swatch: "#4caf50" },
-  { key: "snow", label: "Snow", swatch: "#dbe7f5" },
-  { key: "desert", label: "Desert", swatch: "#e3c486" },
-  { key: "tropical", label: "Tropical", swatch: "#1f93c4" },
-  { key: "autumn", label: "Autumn", swatch: "#c0813a" },
-  { key: "graveyard", label: "Spooky", swatch: "#6a7a8a" },
+const ROUND_LENGTHS = [5, 10, 20]; // seconds per turn ("round length")
+type MapInfo = { key: string; label: string; swatch: string; sky: string; ground: string; peak: string; desc: string };
+const MAPS: MapInfo[] = [
+  { key: "meadow", label: "Meadow", swatch: "#4caf50", sky: "#bfe3ff", ground: "#4caf50", peak: "#9aa6b2", desc: "Sunny green hills" },
+  { key: "snow", label: "Snow", swatch: "#dbe7f5", sky: "#cfe5ff", ground: "#e7f0fb", peak: "#a9c4e6", desc: "Frozen lake & pines" },
+  { key: "desert", label: "Desert", swatch: "#e3c486", sky: "#ffe6ad", ground: "#e3c486", peak: "#c79a52", desc: "Sunbaked dunes & cacti" },
+  { key: "tropical", label: "Tropical", swatch: "#1f93c4", sky: "#aef0ff", ground: "#36b06a", peak: "#1f93c4", desc: "Island in a turquoise sea" },
+  { key: "autumn", label: "Autumn", swatch: "#c0813a", sky: "#ffd6a0", ground: "#7fae46", peak: "#c0813a", desc: "Golden autumn woods" },
+  { key: "graveyard", label: "Spooky", swatch: "#6a7a8a", sky: "#2b3340", ground: "#46525e", peak: "#6a7a8a", desc: "Foggy graveyard at night" },
 ];
 
-function SkinPicker({ skin, setSkin }: { skin: string; setSkin: (s: string) => void }) {
+/** What the desktop hover-preview window is currently showing. */
+type Preview = { kind: "skin"; key: string } | { kind: "map"; key: string };
+
+function SkinPicker({
+  skin,
+  setSkin,
+  onHover,
+}: {
+  skin: string;
+  setSkin: (s: string) => void;
+  onHover?: (p: Preview | null) => void;
+}) {
   return (
     <div className="col" style={{ gap: 8 }}>
       <span className="muted">Your character:</span>
@@ -81,6 +92,8 @@ function SkinPicker({ skin, setSkin }: { skin: string; setSkin: (s: string) => v
             key={s}
             className={`skin-chip${skin === s ? " active" : ""}`}
             title={skinLabel(s)}
+            onMouseEnter={() => onHover?.({ kind: "skin", key: s })}
+            onMouseLeave={() => onHover?.(null)}
             onClick={() => {
               setSkin(s);
               Sound.play("click");
@@ -90,6 +103,31 @@ function SkinPicker({ skin, setSkin }: { skin: string; setSkin: (s: string) => v
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Desktop-only floating preview window for the hovered character or map. */
+function LobbyPreview({ preview }: { preview: Preview }) {
+  if (preview.kind === "skin") {
+    return (
+      <div className="lobby-preview">
+        <img className="preview-char" src={`/assets/chars-preview/${preview.key}.png`} alt={skinLabel(preview.key)} />
+        <div className="preview-label">{skinLabel(preview.key)}</div>
+      </div>
+    );
+  }
+  const m = MAPS.find((x) => x.key === preview.key) ?? MAPS[0];
+  return (
+    <div className="lobby-preview">
+      <div className="preview-scene" style={{ background: `linear-gradient(180deg, ${m.sky} 0%, ${m.sky} 52%, ${m.ground} 52%, ${m.ground} 100%)` }}>
+        <span className="preview-sun" />
+        <span className="preview-peak preview-peak-l" style={{ borderBottomColor: m.peak }} />
+        <span className="preview-peak preview-peak-r" style={{ borderBottomColor: m.peak }} />
+        <span className="preview-disk" style={{ background: m.ground }} />
+      </div>
+      <div className="preview-label">{m.label}</div>
+      <div className="preview-desc">{m.desc}</div>
     </div>
   );
 }
@@ -121,10 +159,11 @@ export function LobbyBrowser({
   const balance = Number(formatUnits(BigInt(snapshot.balances.smartVaultBalance ?? "0"), dec));
   const [creating, setCreating] = useState(false);
   const [seats, setSeats] = useState(4);
-  const [turnSec, setTurnSec] = useState(DEFAULT_TURN_SEC);
+  const [turnSec, setTurnSec] = useState(10); // default to a value present in ROUND_LENGTHS
   const [bet, setBet] = useState(Number(formatUnits(BigInt(defaultBuyIn), dec)) || 10); // custom buy-in in USDC
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null); // desktop hover preview
 
   const buyIn = String(Math.round(bet * 10 ** dec)); // USDC → base units
   const betValid = bet > 0 && bet <= balance;
@@ -162,12 +201,14 @@ export function LobbyBrowser({
           </div>
           <div className="row" style={{ gap: 8 }}>
             <Pill color="var(--accent)">
-              💰 {fmt(snapshot.balances.smartVaultBalance, dec)} {sym}
+              {fmt(snapshot.balances.smartVaultBalance, dec)} {sym}
             </Pill>
             <MuteToggle />
           </div>
         </div>
         <div className="brand-tagline">On-chain Ludo. Winner takes the pot. Own the outcome.</div>
+
+        {preview && <LobbyPreview preview={preview} />}
 
         <Surface>
           <div className="col">
@@ -183,7 +224,7 @@ export function LobbyBrowser({
               />
             </div>
 
-            <SkinPicker skin={skin} setSkin={setSkin} />
+            <SkinPicker skin={skin} setSkin={setSkin} onHover={setPreview} />
 
             <div className="col" style={{ gap: 6 }}>
               <span className="muted">Map</span>
@@ -192,6 +233,8 @@ export function LobbyBrowser({
                   <button
                     key={m.key}
                     className={`map-chip${theme === m.key ? " active" : ""}`}
+                    onMouseEnter={() => setPreview({ kind: "map", key: m.key })}
+                    onMouseLeave={() => setPreview(null)}
                     onClick={() => {
                       setTheme(m.key);
                       Sound.play("click");

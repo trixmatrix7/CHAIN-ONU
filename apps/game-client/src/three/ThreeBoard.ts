@@ -567,7 +567,9 @@ export class ThreeBoard {
       [218, 9.6, 4.0], [262, 9.9, 4.4], [305, 9.6, 4.2], [350, 10.0, 4.6],
     ];
     const MID: Array<[number, number, number]> = [
-      [12, 8.4, 3.0], [57, 8.2, 2.6], [103, 8.5, 3.0], [152, 8.3, 3.0],
+      // slot 2 pushed out toward the back-left rim so the tall snow pine no longer blocks the
+      // post-intro view of the board (it sat near dead-front at 103°/8.5).
+      [12, 8.4, 3.0], [57, 8.2, 2.6], [113, 10.8, 3.0], [152, 8.3, 3.0],
       [197, 8.2, 2.6], [240, 8.5, 3.0], [283, 8.3, 3.0], [328, 8.4, 3.0],
     ];
     const FLORA: Array<[number, number, number]> = [
