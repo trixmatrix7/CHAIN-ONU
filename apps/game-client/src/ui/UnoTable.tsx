@@ -40,33 +40,34 @@ const FLY_VARS: Record<FlyDir, CSSProperties> = {
 // Opponent cards are shown like your own hand — same upright size, just face-down. The top seat lays
 // them in a horizontal row; the left/right seats stack them in a vertical column (saves side space).
 const OPP_W = 56;
-const OPP_H = Math.round(OPP_W * (32 / 22));
 
 /** A row (horizontal) or column (vertical) of face-down cards — an opponent's hand, flipped over.
- *  Side seats stack vertically and tilt each card 45° (mirrored left/right) so they angle inward. */
-function FaceDownFan({ count, tilt = 0 }: { count: number; tilt?: number }) {
+ *  Side seats stack vertically and tilt each card 90° so they read like a player to your side. On
+ *  narrow screens every seat uses a compact horizontal row (`w` shrinks, tilt 0) so nothing overlaps. */
+function FaceDownFan({ count, tilt = 0, w = OPP_W }: { count: number; tilt?: number; w?: number }) {
   const shown = Math.max(1, Math.min(count, 12));
+  const h = Math.round(w * (32 / 22));
   if (tilt !== 0) {
-    const step = shown > 7 ? 24 : 30;
+    const step = shown > 7 ? Math.round(h * 0.3) : Math.round(h * 0.37);
     return (
       <div className="opp-fan vert">
         {Array.from({ length: shown }, (_, i) => (
           <Card
             key={i}
             faceDown
-            width={OPP_W}
+            width={w}
             className="opp-card"
-            style={{ marginTop: i ? step - OPP_H : 0, transform: `rotate(${tilt}deg)` }}
+            style={{ marginTop: i ? step - h : 0, transform: `rotate(${tilt}deg)` }}
           />
         ))}
       </div>
     );
   }
-  const step = shown > 7 ? Math.round(OPP_W * 0.42) : Math.round(OPP_W * 0.62);
+  const step = shown > 7 ? Math.round(w * 0.42) : Math.round(w * 0.62);
   return (
     <div className="opp-fan">
       {Array.from({ length: shown }, (_, i) => (
-        <Card key={i} faceDown width={OPP_W} className="opp-card" style={{ marginLeft: i ? step - OPP_W : 0 }} />
+        <Card key={i} faceDown width={w} className="opp-card" style={{ marginLeft: i ? step - w : 0 }} />
       ))}
     </div>
   );
@@ -81,16 +82,21 @@ function OpponentSeat({
   deadlineSec,
   skipped,
   topCard,
+  narrow,
 }: {
   name: string;
   count: number;
   active: boolean;
   color: string;
-  pos: "top" | "left" | "right";
+  pos: "top" | "left" | "right" | "row";
   deadlineSec: number;
   skipped: boolean;
   topCard: number;
+  narrow: boolean;
 }) {
+  // On narrow screens every seat is a compact horizontal row at the top; otherwise side seats tilt 90°.
+  const tilt = narrow ? 0 : pos === "left" ? -90 : pos === "right" ? 90 : 0;
+  const fanW = narrow ? 24 : OPP_W;
   return (
     <div className={`seat seat-${pos}${active ? " active" : ""}`} style={active ? { borderColor: color } : undefined}>
       <div className="opp-top">
@@ -102,7 +108,7 @@ function OpponentSeat({
         <span className="opp-count">{count}</span>
       </div>
       {active && <TurnBar deadlineSec={deadlineSec} color={color} />}
-      <FaceDownFan count={count} tilt={pos === "left" ? -90 : pos === "right" ? 90 : 0} />
+      <FaceDownFan count={count} tilt={tilt} w={fanW} />
       {skipped && <SkipFlash topCard={topCard} />}
     </div>
   );
@@ -188,6 +194,9 @@ export function UnoTable({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  // On narrow screens the around-the-table seating doesn't fit — seat every opponent in a compact
+  // horizontal row at the top instead, so nothing overlaps the centre piles.
+  const isNarrow = vw < 600;
 
   // Whenever YOUR hand grows (drew 1, or absorbed a +4/+8/+16 bomb), fly the new cards in one-by-one.
   // useLayoutEffect sets the marker before paint so the cards never flash in their final spot first.
@@ -220,20 +229,23 @@ export function UnoTable({
     <div className="uno-table">
       <div className="felt" aria-hidden />
 
-      {/* Opponents seated around the table */}
-      {opponents.map((p, i) => (
-        <OpponentSeat
-          key={p}
-          name={names[p] ?? "Player"}
-          count={state.hands[p]?.length ?? 0}
-          active={state.currentPlayer === p && state.winner === -1}
-          color={SEAT_HEX[p % 4]}
-          pos={slots[i] ?? "top"}
-          deadlineSec={Number(state.deadline)}
-          skipped={state.lastSkipped === p}
-          topCard={top}
-        />
-      ))}
+      {/* Opponents — seated around the table on wide screens, in a compact top row on narrow ones. */}
+      <div className={isNarrow ? "opp-row" : "opp-around"}>
+        {opponents.map((p, i) => (
+          <OpponentSeat
+            key={p}
+            name={names[p] ?? "Player"}
+            count={state.hands[p]?.length ?? 0}
+            active={state.currentPlayer === p && state.winner === -1}
+            color={SEAT_HEX[p % 4]}
+            pos={isNarrow ? "row" : slots[i] ?? "top"}
+            deadlineSec={Number(state.deadline)}
+            skipped={state.lastSkipped === p}
+            topCard={top}
+            narrow={isNarrow}
+          />
+        ))}
+      </div>
 
       {/* Centre: draw + discard piles, active colour & direction */}
       <div className="table-center">

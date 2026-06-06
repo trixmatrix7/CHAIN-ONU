@@ -749,6 +749,59 @@ body[data-bg="slate"] .felt::after {
   0% { transform: translateY(-28px) rotate(-12deg) scale(1.2); opacity: 0; }
   100% { transform: none; opacity: 1; }
 }
+
+/* ════════════════════════════════════════════════════════════════════════
+   Mobile / narrow layout
+   ════════════════════════════════════════════════════════════════════════ */
+/* Wide: the seat wrapper is invisible so the absolute .seat-top/left/right position vs .uno-table. */
+.opp-around { display: contents; }
+/* Narrow: every opponent sits in one compact horizontal row across the top — never over the centre. */
+.opp-row {
+  position: absolute; top: 54px; left: 6px; right: 6px; z-index: 2;
+  display: flex; justify-content: center; align-items: flex-start; gap: 6px; flex-wrap: wrap;
+}
+.seat-row { position: static; padding: 5px 9px 7px; gap: 4px; }
+.seat-row .opp-name { max-width: 62px; font-size: 11px; }
+.seat-row .opp-avatar { width: 19px; height: 19px; font-size: 11px; }
+.seat-row .opp-count { font-size: 10px; padding: 0 6px; }
+.seat-row .opp-top { gap: 5px; }
+.seat-row .turn-bar { max-width: 92px; height: 4px; }
+
+@media (max-width: 600px) {
+  .uno-table { padding: 70px 8px 8px; }
+  .table-center { gap: 10px; }
+  .pile-group { gap: 20px; }
+  .your-hand { min-height: 96px; }
+
+  /* The headline box is redundant with the command-bar prompt on a phone — hide it so the opponents
+     own the top strip without anything overlapping them. */
+  .message-box { display: none; }
+
+  /* Compact, non-overlapping bottom command bar. */
+  .control-bar { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 8px; }
+  .control-left { display: none; } /* mute + pot live in the lobby; reclaim the space here */
+  .control-center { justify-content: flex-start; gap: 6px; }
+  .prompt { font-size: 12.5px; line-height: 1.15; }
+
+  /* Demo badge to the top-left corner — free in every screen (the toolbar sits top-right). */
+  .debug-console { top: 7px; bottom: auto; left: 7px; padding: 5px 7px; }
+  .debug-tag { font-size: 9px; }
+  .debug-btn { padding: 4px 7px; font-size: 10px; }
+
+  /* Smaller top-right toolbar. */
+  .topbar { top: 8px; right: 8px; gap: 6px; }
+  .topbar-btn { padding: 7px 10px; font-size: 11.5px; }
+  .bg-panel { width: min(260px, calc(100vw - 16px)); }
+
+  /* ONU button + your timer sit snug above the hand. */
+  .onu-table-btn { font-size: 11px; padding: 4px 13px; }
+  .your-area .turn-bar { max-width: 220px; }
+}
+
+/* Very small phones: tighten the toolbar so it never collides with the message box. */
+@media (max-width: 380px) {
+  .topbar-btn { padding: 6px 8px; font-size: 11px; }
+}
 .discard-pile { position: relative; }
 /* A freshly-played card flies onto the pile from the player who played it (--fx/--fy/--fr set per seat). */
 .discard-anim { animation: discard-fly 0.46s cubic-bezier(0.18, 0.85, 0.3, 1) both; will-change: transform; }
