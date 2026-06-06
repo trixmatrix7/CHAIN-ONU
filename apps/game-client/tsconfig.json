@@ -14,6 +14,7 @@
     "baseUrl": ".",
     "paths": {
       "@engine": ["../../packages/ludo-engine/dist/index.d.ts"],
+      "@uno-engine": ["../../packages/uno-engine/dist/index.d.ts"],
       "@pvp-sdk": ["./lib/pvp-sdk/index.ts"],
       "@pvp-sdk/guest": ["./lib/pvp-sdk/guest.ts"]
     }

@@ -1,165 +1,90 @@
-// Mirrors LudoGame.sol's lifecycle (onLobbyStart / onRandomness / onPlayerAction) in TS, reusing
-// the tested @engine rule primitives. Used by the mock host so the whole client runs locally.
-// Offset parity with the contract: 2 players sit opposite (seats 0 & 2), 3/4 sequential — achieved
-// by mapping actor -> engine seat so the engine's fixed seat*10 offsets equal the contract's.
+// Mirrors a future UnoGame.sol lifecycle (deal / play / draw / pass) in TS, reusing the tested
+// @uno-engine rule primitives. Used by the mock host so the whole client runs locally vs bots.
 import {
-  createInitialState,
-  getLegalMoves,
-  applyMove,
-  checkWin,
-  getBestMove,
-  advanceTurn,
-  type GameState,
-  type Seat,
-} from "@engine";
-import {
-  STAGE_AWAIT_MOVE,
-  STAGE_ROLLING,
-  type LudoState,
-} from "./codec";
+  createGame,
+  applyAction,
+  legalPlays,
+  botAction,
+  penalizeNoCall,
+  cardColor,
+  type UnoState,
+  type Action,
+} from "@uno-engine";
+import { STAGE_AWAIT, STAGE_DRAWN, type UnoWire } from "./codec";
 
-const SEED = ("0x" + "cc".repeat(32)) as `0x${string}`;
-const TURN_MS = 8000;
-
-export function seatForActor(numPlayers: number, actor: number): Seat {
-  if (numPlayers === 2) return (actor === 0 ? 0 : 2) as Seat;
-  return actor as Seat;
-}
-function actorSeats(n: number): Seat[] {
-  return Array.from({ length: n }, (_, a) => seatForActor(n, a));
-}
+const SEED = ("0x" + "cd".repeat(32)) as `0x${string}`;
+const TURN_MS = 30_000;
 
 export interface MockMatch {
   numPlayers: number;
-  es: GameState;
-  stage: number;
-  pendingRoll: number;
-  lastRoll: number;
+  es: UnoState;
   deadline: number; // ms epoch (client soft timer)
-  turnMs: number; // configured round length (ms a player has to move)
+  turnMs: number; // configured per-turn time limit
   winnerActor: number | null;
+  calledOnu: boolean; // whether YOU (seat 0) have called "ONU" for your current 1-card window
 }
 
-const seatToActor = (m: MockMatch, seat: Seat) => m.es.seats.indexOf(seat);
-const currentSeat = (m: MockMatch) => m.es.seats[m.es.currentSeatIndex];
-export const currentActor = (m: MockMatch) => m.es.currentSeatIndex;
-
-export function startMatch(numPlayers: number, turnMs: number = TURN_MS): MockMatch {
+export function startMatch(numPlayers: number, turnMs: number = TURN_MS, seed: `0x${string}` = SEED): MockMatch {
+  const es = createGame(seed, numPlayers);
   return {
     numPlayers,
-    es: createInitialState(SEED, actorSeats(numPlayers)),
-    stage: STAGE_ROLLING,
-    pendingRoll: 0,
-    lastRoll: 0,
-    deadline: 0,
+    es,
+    deadline: Date.now() + turnMs,
     turnMs,
     winnerActor: null,
+    calledOnu: false,
   };
 }
 
-function rollDie(): number {
-  return 1 + Math.floor(Math.random() * 6);
-}
-
-/** Simulate the facet's randomness step: roll, then auto-resolve 0/1-move turns. */
-export function rollAndResolve(m: MockMatch): { needsPlayer: boolean } {
-  const die = rollDie();
-  m.lastRoll = die;
-  const seat = currentSeat(m);
-  const moves = getLegalMoves(m.es, die, seat);
-
-  if (moves.length === 0) {
-    m.es = advanceTurn(m.es, die);
-    return { needsPlayer: false };
-  }
-  if (moves.length === 1) {
-    m.es = applyMove(m.es, moves[0]);
-    const w = checkWin(m.es);
-    if (w !== null) m.winnerActor = seatToActor(m, w);
-    else m.es = advanceTurn(m.es, die);
-    return { needsPlayer: false };
-  }
-  m.stage = STAGE_AWAIT_MOVE;
-  m.pendingRoll = die;
-  m.deadline = Date.now() + TURN_MS;
-  return { needsPlayer: true };
-}
-
-function resolveChosen(m: MockMatch, pieceId: number) {
-  const seat = currentSeat(m);
-  const moves = getLegalMoves(m.es, m.pendingRoll, seat);
-  const mv = moves.find((x) => x.pieceId === pieceId) ?? getBestMove(m.es, moves)!;
-  const die = m.pendingRoll;
-  m.es = applyMove(m.es, mv);
-  const w = checkWin(m.es);
-  if (w !== null) m.winnerActor = seatToActor(m, w);
-  else m.es = advanceTurn(m.es, die);
-  m.stage = STAGE_ROLLING;
-  m.pendingRoll = 0;
-}
-
-export function playerMove(m: MockMatch, pieceId: number) {
-  if (m.stage !== STAGE_AWAIT_MOVE) return;
-  resolveChosen(m, pieceId);
-}
-
-/** Roll for the current actor WITHOUT resolving — sets lastRoll, returns the legal moves so the
- * caller (mock host) can reveal the number first, then resolve after a beat. */
-export function rollCurrent(m: MockMatch): { die: number; moves: ReturnType<typeof getLegalMoves> } {
-  const die = rollDie();
-  m.lastRoll = die;
-  const seat = currentSeat(m);
-  return { die, moves: getLegalMoves(m.es, die, seat) };
-}
-
-/** Enter the "choose a move" stage for an already-rolled die. */
-export function beginAwaitMove(m: MockMatch, die: number) {
-  m.stage = STAGE_AWAIT_MOVE;
-  m.pendingRoll = die;
+/** Apply an action for the given player; refresh winner + deadline. */
+export function step(m: MockMatch, player: number, action: Action) {
+  m.es = applyAction(m.es, player, action);
+  if (m.es.winner !== null) m.winnerActor = m.es.winner;
   m.deadline = Date.now() + m.turnMs;
 }
 
-/** No legal move: hand the turn on (6 keeps the turn, per the engine). */
-export function passTurn(m: MockMatch, die: number) {
-  m.es = advanceTurn(m.es, die);
-  m.stage = STAGE_ROLLING;
-  m.pendingRoll = 0;
+/** The bot's chosen action for the current player. */
+export function botFor(m: MockMatch): Action {
+  return botAction(m.es, m.es.currentPlayer);
 }
 
-/** Clear the shown roll (die hidden / "about to roll" state). */
-export function clearRoll(m: MockMatch) {
-  m.lastRoll = 0;
+/** Void a would-be win because the player forgot to call ONU: +2 cards, pass the turn on. */
+export function applyOnuPenalty(m: MockMatch, player: number) {
+  m.es = penalizeNoCall(m.es, player);
+  m.winnerActor = null;
+  m.calledOnu = false;
+  m.deadline = Date.now() + m.turnMs;
 }
 
-/** Best move for the current actor (timeout / bot / skip). */
-export function bestPieceForCurrent(m: MockMatch): number | null {
-  const seat = currentSeat(m);
-  const moves = getLegalMoves(m.es, m.pendingRoll, seat);
-  const mv = getBestMove(m.es, moves);
-  return mv ? mv.pieceId : null;
+/** Legal hand indices for the current player (used to validate / fall back). */
+export function legalForCurrent(m: MockMatch): number[] {
+  return legalPlays(m.es, m.es.currentPlayer);
 }
 
-/** pieceIds the current actor may legally move (for click highlighting). */
-export function legalPiecesForCurrent(m: MockMatch): number[] {
-  const seat = currentSeat(m);
-  return getLegalMoves(m.es, m.pendingRoll, seat).map((x) => x.pieceId);
+/** Whatever vary a stuck player can do: best play, else draw. Used for the human's turn timeout. */
+export function timeoutActionForCurrent(m: MockMatch): Action {
+  return botAction(m.es, m.es.currentPlayer);
 }
 
-/** Project the engine state into the contract's actor-indexed LudoState. */
-export function toLudoState(m: MockMatch): LudoState {
-  const progress = new Array(16).fill(-1);
-  for (let a = 0; a < m.numPlayers; a++) {
-    const seat = m.es.seats[a];
-    const pieces = m.es.players[seat].pieces;
-    for (let i = 0; i < 4; i++) progress[a * 4 + i] = pieces[i].progress;
-  }
+/** Project the live engine state into the contract's wire view (includes hands for the mock). */
+export function toWire(m: MockMatch): UnoWire {
+  const s = m.es;
   return {
     numPlayers: m.numPlayers,
-    currentActor: m.es.currentSeatIndex,
-    pendingRoll: m.pendingRoll,
-    lastRoll: m.lastRoll,
-    stage: m.stage,
+    currentPlayer: s.currentPlayer,
+    direction: s.direction === 1 ? 0 : 1,
+    activeColor: s.activeColor,
+    topCard: s.discard[s.discard.length - 1],
+    stage: s.drawnThisTurn ? STAGE_DRAWN : STAGE_AWAIT,
+    drawCount: s.drawPile.length,
+    discardCount: s.discard.length,
+    pendingDraw: s.pendingDraw,
+    lastSkipped: s.lastSkipped,
+    winner: s.winner ?? -1,
+    onuCalled: m.calledOnu ? 1 : 0,
     deadline: BigInt(Math.floor(m.deadline / 1000)),
-    progress,
+    hands: s.hands.map((h) => [...h]),
   };
 }
+
+export { cardColor };

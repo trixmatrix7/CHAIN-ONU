@@ -6,10 +6,12 @@ out/
 *.log
 .DS_Store
 
-# The engine is consumed PREBUILT via the @engine alias, so its dist must stay in the repo
-# (lets Vercel build the game-client without building the engine package).
+# The engine is consumed PREBUILT via the @engine/@uno-engine alias, so its dist must stay in the
+# repo (lets Vercel build the game-client without building the engine package).
 !packages/ludo-engine/dist/
 !packages/ludo-engine/dist/**
+!packages/uno-engine/dist/
+!packages/uno-engine/dist/**
 
 # Foundry (installed locally, not committed)
 contracts/lib/

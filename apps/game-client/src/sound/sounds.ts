@@ -2,7 +2,9 @@
 // Browsers block audio until the first user gesture — that's the Quick Play / Roll click, after
 // which everything plays. Each cue clones its element so overlapping plays don't cut each other off.
 
-export type Cue = "dice" | "step" | "capture" | "home" | "win" | "click" | "turn";
+export type Cue =
+  | "dice" | "step" | "capture" | "home" | "win" | "click" | "turn"
+  | "play" | "draw" | "shuffle";
 
 const FILE: Record<Cue, string> = {
   dice: "dice-roll",
@@ -12,6 +14,9 @@ const FILE: Record<Cue, string> = {
   win: "win",
   click: "click",
   turn: "turn",
+  play: "card-play",
+  draw: "card-draw",
+  shuffle: "shuffle",
 };
 
 const VOL: Record<Cue, number> = {
@@ -22,6 +27,9 @@ const VOL: Record<Cue, number> = {
   win: 0.7,
   click: 0.4,
   turn: 0.5,
+  play: 0.6,
+  draw: 0.55,
+  shuffle: 0.5,
 };
 
 const base: Partial<Record<Cue, HTMLAudioElement>> = {};

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "gameId": "LudoGame",
+  "gameId": "UnoGame",
   "apiVersion": 1,
   "defaultLocale": "en",
   "locales": {
-    "en": { "name": "Chain Ludo", "description": "On-chain Mensch ärgere dich nicht. 2–4 players, winner takes the pot." }
+    "en": { "name": "Chain ONU", "description": "On-chain ONU. 2–4 players, empty your hand first, winner takes the pot." }
   },
   "presentation": { "mode": "full-iframe", "minHeight": 900, "hostPanels": { "lobby": false, "history": false, "status": false } },
   "lobby": { "minPlayers": 2, "maxPlayers": 4, "defaultBuyIn": "10000000", "autoStartWhenFull": true },

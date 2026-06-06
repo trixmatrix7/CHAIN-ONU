@@ -1,32 +1,44 @@
-import { STAGE_AWAIT_MOVE, type LudoState } from "./codec";
+// Faithful mirror of the engine/contract play legality, used to highlight which of YOUR cards are
+// tappable on your turn. Keep in lockstep with uno-engine `canPlayCard` / `legalPlays`.
+import { STAGE_DRAWN, type UnoWire } from "./codec";
 
-// Faithful mirror of LudoGame.sol `_pieceTarget` legality (own-relative; capture/offset not needed
-// to decide legality). Used only to highlight which of YOUR pieces are tappable on your turn.
-export function legalPieceIds(s: LudoState, actor: number, roll: number): number[] {
-  const base = actor * 4;
-  const ownAt = (p: number) => [0, 1, 2, 3].some((i) => s.progress[base + i] === p);
-  const out: number[] = [];
-  for (let p = 0; p < 4; p++) {
-    const prog = s.progress[base + p];
-    if (prog < 0) {
-      if (roll === 6 && !ownAt(0)) out.push(p);
-      continue;
-    }
-    const t = prog + roll;
-    if (t > 43) continue;
-    if (ownAt(t)) continue;
-    out.push(p);
+const isWild = (code: number) => code >= 64;
+const cardColor = (code: number) => (isWild(code) ? 4 : code >> 4);
+const cardKind = (code: number) => (isWild(code) ? (code === 64 ? 13 : 14) : code & 15);
+const DRAW_TWO = 12;
+const WILD_FOUR = 14;
+const isDrawCard = (code: number) => {
+  const k = cardKind(code);
+  return k === DRAW_TWO || k === WILD_FOUR;
+};
+
+/** Whether a card is playable on the current top (with NO draw-stack pending). Wild + Wild Draw Four
+ *  are ALWAYS playable (house rule — +4 is unrestricted). */
+export function canPlayCard(s: UnoWire, card: number): boolean {
+  if (isWild(card)) return true;
+  return cardColor(card) === s.activeColor || cardKind(card) === cardKind(s.topCard);
+}
+
+/** Indices in YOUR hand that are legally playable right now. */
+export function legalPlayIndices(s: UnoWire, yourActor: number, hand: number[]): number[] {
+  if (s.winner !== -1 || s.currentPlayer !== yourActor) return [];
+  // Under a draw-stack you may only counter with a +2/+4 (or absorb by drawing).
+  if (s.pendingDraw > 0) {
+    const out: number[] = [];
+    for (let i = 0; i < hand.length; i++) if (isDrawCard(hand[i])) out.push(i);
+    return out;
   }
+  if (s.stage === STAGE_DRAWN) {
+    const i = hand.length - 1;
+    return i >= 0 && canPlayCard(s, hand[i]) ? [i] : [];
+  }
+  const out: number[] = [];
+  for (let i = 0; i < hand.length; i++) if (canPlayCard(s, hand[i])) out.push(i);
   return out;
 }
 
-export function isYourTurn(s: LudoState, yourActor: number): boolean {
-  return s.stage === STAGE_AWAIT_MOVE && s.currentActor === yourActor;
+export function isYourTurn(s: UnoWire, yourActor: number): boolean {
+  return s.winner === -1 && s.currentPlayer === yourActor;
 }
 
-export function piecesHome(s: LudoState, actor: number): number {
-  const base = actor * 4;
-  let n = 0;
-  for (let i = 0; i < 4; i++) if (s.progress[base + i] >= 40) n++;
-  return n;
-}
+export { isWild, cardColor, cardKind };

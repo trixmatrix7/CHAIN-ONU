@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatUnits } from "viem";
 import type { PvpHostApiV1, PvpHostSnapshotV1, LobbySnapshot } from "@pvp-sdk";
-import type { RollOff } from "../mock/mockHost";
-import { Surface, Pill, Button, Stat, MuteToggle, Dice } from "./kit";
-import { BoardCanvas } from "./BoardCanvas";
+import { Surface, Pill, Button, Stat, MuteToggle } from "./kit";
+import { UnoTable } from "./UnoTable";
+import { COLOR_HEX, COLOR_NAMES } from "./Card";
 import { Sound } from "../sound/sounds";
 import {
-  decodeLudoState,
+  decodeUnoState,
   encodeAction,
   encodeConfig,
   decodeConfig,
-  ACTION_MOVE,
-  ACTION_SKIP,
-  STAGE_AWAIT_MOVE,
-  type LudoState,
+  ACTION_PLAY,
+  ACTION_DRAW,
+  ACTION_PASS,
+  ACTION_ONU,
+  STAGE_DRAWN,
 } from "../game/codec";
-import { legalPieceIds, isYourTurn, piecesHome } from "../game/clientRules";
-import { armColorForActor, COLOR_HEX } from "../pixi/boardLayout";
+import { legalPlayIndices, isYourTurn, isWild } from "../game/clientRules";
 
 const fmt = (raw?: string, dec = 6) => (raw ? Number(formatUnits(BigInt(raw), dec)).toLocaleString() : "0");
-const hexColor = (c: string) => "#" + COLOR_HEX[c as keyof typeof COLOR_HEX].toString(16).padStart(6, "0");
+const seatHex = (i: number) => COLOR_HEX[i % 4];
+
 // Realistic opponent names, picked deterministically per address so they stay stable.
 const BOT_NAMES = [
   "Mia", "Leo", "Nora", "Finn", "Luca", "Emma", "Jonas", "Sara",
@@ -32,8 +33,7 @@ function botName(addr?: string): string {
   for (let i = 0; i < addr.length; i++) h = (h * 31 + addr.charCodeAt(i)) >>> 0;
   return BOT_NAMES[h % BOT_NAMES.length];
 }
-/** Names for all players in a lobby: your chosen name + stable opponent names, de-duplicated so no
- * two players in the same match share a name (collisions bump to the next free name). */
+/** Names for all players: your name + stable, de-duplicated opponent names. */
 function buildNames(players: Array<{ address?: string; isYou?: boolean }>, youName: string): string[] {
   const used = new Set<string>();
   return players.map((p) => {
@@ -57,84 +57,19 @@ function buildNames(players: Array<{ address?: string; isYou?: boolean }>, youNa
   });
 }
 
-/** Selectable character skins (Mini Characters, CC0). Files in /assets/3d/chars + previews. */
-export const SKINS = ["male-a", "male-b", "male-c", "female-a", "female-b", "female-c"];
-const skinLabel = (s: string) => s.replace("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
-const ROUND_LENGTHS = [5, 10, 20]; // seconds per turn ("round length")
-const MAPS: Array<{ key: string; label: string; swatch: string }> = [
-  { key: "meadow", label: "Meadow", swatch: "#4caf50" },
-  { key: "snow", label: "Snow", swatch: "#dbe7f5" },
-  { key: "desert", label: "Desert", swatch: "#e3c486" },
-  { key: "tropical", label: "Tropical", swatch: "#1f93c4" },
-  { key: "autumn", label: "Autumn", swatch: "#c0813a" },
-  { key: "graveyard", label: "Spooky", swatch: "#6a7a8a" },
-];
-
-/** What the desktop hover-preview window is currently showing (character only). */
-type Preview = { kind: "skin"; key: string };
-
-function SkinPicker({
-  skin,
-  setSkin,
-  onHover,
-}: {
-  skin: string;
-  setSkin: (s: string) => void;
-  onHover?: (p: Preview | null) => void;
-}) {
-  return (
-    <div className="col" style={{ gap: 8 }}>
-      <span className="muted">Your character:</span>
-      <div className="row" style={{ gap: 8 }}>
-        {SKINS.map((s) => (
-          <button
-            key={s}
-            className={`skin-chip${skin === s ? " active" : ""}`}
-            title={skinLabel(s)}
-            onMouseEnter={() => onHover?.({ kind: "skin", key: s })}
-            onMouseLeave={() => onHover?.(null)}
-            onClick={() => {
-              setSkin(s);
-              Sound.play("click");
-            }}
-          >
-            <img src={`/assets/chars-preview/${s}.png`} alt={skinLabel(s)} width={42} height={42} />
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** Desktop-only floating preview window for the hovered character. */
-function LobbyPreview({ preview }: { preview: Preview }) {
-  return (
-    <div className="lobby-preview">
-      <img className="preview-char" src={`/assets/chars-preview/${preview.key}.png`} alt={skinLabel(preview.key)} />
-      <div className="preview-label">{skinLabel(preview.key)}</div>
-    </div>
-  );
-}
+const ROUND_LENGTHS = [15, 30, 60]; // seconds per turn
 
 /** Lobby browser: create a lobby, join by code, or join an open one. */
 export function LobbyBrowser({
   hostApi,
   snapshot,
-  skin,
-  setSkin,
   name,
   setName,
-  theme,
-  setTheme,
 }: {
   hostApi: PvpHostApiV1;
   snapshot: PvpHostSnapshotV1;
-  skin: string;
-  setSkin: (s: string) => void;
   name: string;
   setName: (n: string) => void;
-  theme: string;
-  setTheme: (t: string) => void;
 }) {
   const dec = snapshot.token.decimals ?? 6;
   const sym = snapshot.token.symbol ?? "USDC";
@@ -143,13 +78,12 @@ export function LobbyBrowser({
   const balance = Number(formatUnits(BigInt(snapshot.balances.smartVaultBalance ?? "0"), dec));
   const [creating, setCreating] = useState(false);
   const [seats, setSeats] = useState(4);
-  const [turnSec, setTurnSec] = useState(10); // default to a value present in ROUND_LENGTHS
-  const [bet, setBet] = useState(Number(formatUnits(BigInt(defaultBuyIn), dec)) || 10); // custom buy-in in USDC
+  const [turnSec, setTurnSec] = useState(30);
+  const [bet, setBet] = useState(Number(formatUnits(BigInt(defaultBuyIn), dec)) || 10);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<Preview | null>(null); // desktop hover preview
 
-  const buyIn = String(Math.round(bet * 10 ** dec)); // USDC → base units
+  const buyIn = String(Math.round(bet * 10 ** dec));
   const betValid = bet > 0 && bet <= balance;
 
   const open = snapshot.lobbies.items.filter(
@@ -175,12 +109,11 @@ export function LobbyBrowser({
     <div className="screen lobby-screen">
       <div className="lobby-bg" aria-hidden />
       <div className="col" style={{ width: "100%", maxWidth: 560, position: "relative", zIndex: 1 }}>
-        {/* Chain Ludo brand header */}
         <div className="brand">
           <div className="brand-mark">
-            <span className="brand-die">⚂</span>
+            <span className="brand-die">🃏</span>
             <h1 className="brand-word">
-              CHAIN<span className="brand-accent">LUDO</span>
+              CHAIN<span className="brand-accent">ONU</span>
             </h1>
           </div>
           <div className="row" style={{ gap: 8 }}>
@@ -190,13 +123,10 @@ export function LobbyBrowser({
             <MuteToggle />
           </div>
         </div>
-        <div className="brand-tagline">On-chain Ludo. Winner takes the pot. Own the outcome.</div>
-
-        {preview && <LobbyPreview preview={preview} />}
+        <div className="brand-tagline">On-chain ONU. Empty your hand first. Winner takes the pot.</div>
 
         <Surface>
           <div className="col">
-
             <div className="col" style={{ gap: 6 }}>
               <span className="muted">Your name</span>
               <input
@@ -208,28 +138,6 @@ export function LobbyBrowser({
               />
             </div>
 
-            <SkinPicker skin={skin} setSkin={setSkin} onHover={setPreview} />
-
-            <div className="col" style={{ gap: 6 }}>
-              <span className="muted">Map</span>
-              <div className="row" style={{ gap: 6 }}>
-                {MAPS.map((m) => (
-                  <button
-                    key={m.key}
-                    className={`map-chip${theme === m.key ? " active" : ""}`}
-                    onClick={() => {
-                      setTheme(m.key);
-                      Sound.play("click");
-                    }}
-                  >
-                    <span className="swatch" style={{ background: m.swatch }} />
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Create lobby */}
             {!creating ? (
               <div className="row" style={{ gap: 10, marginTop: 4 }}>
                 <Button size="lg" onClick={() => { setCreating(true); Sound.play("click"); }}>
@@ -242,15 +150,15 @@ export function LobbyBrowser({
                   <div className="col" style={{ gap: 6 }}>
                     <span className="muted">Players</span>
                     <div className="row" style={{ gap: 6 }}>
-                      {[2, 3, 4].map((n) => (
-                        <Button key={n} variant={seats === n ? "primary" : "ghost"} onClick={() => setSeats(n)}>
-                          {n}
+                      {[2, 3, 4].map((nn) => (
+                        <Button key={nn} variant={seats === nn ? "primary" : "ghost"} onClick={() => setSeats(nn)}>
+                          {nn}
                         </Button>
                       ))}
                     </div>
                   </div>
                   <div className="col" style={{ gap: 6 }}>
-                    <span className="muted">Round length</span>
+                    <span className="muted">Turn timer</span>
                     <div className="row" style={{ gap: 6 }}>
                       {ROUND_LENGTHS.map((s) => (
                         <Button key={s} variant={turnSec === s ? "primary" : "ghost"} onClick={() => setTurnSec(s)}>
@@ -300,7 +208,6 @@ export function LobbyBrowser({
               </div>
             )}
 
-            {/* Join by code */}
             <div className="col" style={{ gap: 6, marginTop: 4 }}>
               <span className="muted">Join by code</span>
               <div className="row" style={{ gap: 8 }}>
@@ -319,7 +226,6 @@ export function LobbyBrowser({
           </div>
         </Surface>
 
-        {/* Open lobbies */}
         <Surface>
           <div className="col" style={{ gap: 8 }}>
             <span className="muted">Open lobbies ({open.length})</span>
@@ -363,7 +269,6 @@ export function WaitingRoom({
   const turnSec = decodeConfig(lobby.raw.config);
   const youAddr = lobby.players.find((p) => p.isYou)?.address;
   const isCreator = !!youAddr && lobby.creator === youAddr;
-  const seatColors = ["red", "yellow", "green", "blue"] as const;
   const names = buildNames(lobby.players, youName);
 
   const start = async () => {
@@ -385,13 +290,13 @@ export function WaitingRoom({
             <div className="row" style={{ marginTop: 6 }}>
               <Stat label="Buy-in" value={`${fmt(lobby.buyIn, dec)} ${sym}`} />
               <Stat label="Pot" value={`${fmt(lobby.pot, dec)} ${sym}`} color="var(--accent)" />
-              <Stat label="Round" value={`${turnSec}s`} />
+              <Stat label="Timer" value={`${turnSec}s`} />
             </div>
 
             <div className="seat-grid" style={{ marginTop: 12 }}>
               {Array.from({ length: max }, (_, i) => {
                 const p = lobby.players[i];
-                const color = hexColor(seatColors[i]);
+                const color = seatHex(i);
                 return (
                   <div key={i} className={`seat${p ? " filled" : ""}`} style={p ? { borderColor: color } : undefined}>
                     <span className="swatch" style={{ background: color }} />
@@ -424,211 +329,78 @@ export function WaitingRoom({
   );
 }
 
-/** One card per player in the right rail: color, name, home progress, and live status when active. */
-function PlayerPanel({
-  actor,
-  state,
-  name,
-  isYou,
-  active,
-  rolling,
-  awaitingMove,
-}: {
-  actor: number;
-  state: LudoState;
-  name: string;
-  isYou?: boolean;
-  active: boolean;
-  rolling: boolean;
-  awaitingMove: boolean;
-}) {
-  const color = armColorForActor(state.numPlayers, actor);
-  const home = piecesHome(state, actor);
-  const base = actor * 4;
-  const status = active ? (rolling ? "Rolling…" : awaitingMove ? (isYou ? "Your move" : "Choosing…") : "") : "";
-
-  return (
-    <div className={`player-panel${active ? " active" : ""}${!active ? " dimmed" : ""}`}>
-      <div className="player-top">
-        <span className="player-id">
-          <span className="swatch" style={{ background: hexColor(color) }} />
-          {name}
-          {isYou && <span className="you-tag">you</span>}
-        </span>
-        <span className="player-home">{home}/4 home</span>
-      </div>
-      <div className="pieces">
-        {[0, 1, 2, 3].map((i) => {
-          const prog = state.progress[base + i];
-          const atHome = prog >= 40;
-          const onTrack = prog >= 0 && prog < 40;
-          return (
-            <span
-              key={i}
-              className="pip"
-              style={{
-                background: atHome ? hexColor(color) : onTrack ? "var(--surface-2)" : "transparent",
-                borderColor: atHome ? hexColor(color) : "var(--line)",
-              }}
-            />
-          );
-        })}
-      </div>
-      {status && <span className="player-status">{status}</span>}
-    </div>
-  );
-}
-
-/** Opening "who starts" sequence: each round the dice spin then STOP one after another for suspense.
- * If the top roll is tied, only the tied players roll again, round after round, until one wins.
- * Timing must match the mock's rolloffMs() so the first real turn waits for it. */
-const RO_FIRST = 1700; // first die stops
-const RO_STEP = 950; // gap between each subsequent stop
-const RO_REVEAL = 700; // pause after the last stop before the round result
-const RO_TIE_HOLD = 1500; // "it's a tie — roll again" pause between rounds
-function RollOffOverlay({ rolloff, names, numPlayers }: { rolloff: RollOff; names: string[]; numPlayers: number }) {
-  const rounds = rolloff.rounds;
-  const total = rounds.length;
-  const [roundIdx, setRoundIdx] = useState(0);
-  const [settled, setSettled] = useState(0); // dice stopped in the current round
-  const [revealed, setRevealed] = useState(false); // current round fully shown
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    setRoundIdx(0);
-    setSettled(0);
-    setRevealed(false);
-    setDone(false);
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    let t = 0;
-    rounds.forEach((round, ri) => {
-      const k = round.actors.length;
-      const isFinal = ri === total - 1;
-      timers.push(
-        setTimeout(() => {
-          setRoundIdx(ri);
-          setSettled(0);
-          setRevealed(false);
-          Sound.play("dice");
-        }, t),
-      );
-      for (let i = 0; i < k; i++) {
-        timers.push(
-          setTimeout(() => {
-            setSettled(i + 1);
-            Sound.play("dice", 0.5); // a clack as each die lands
-          }, t + RO_FIRST + i * RO_STEP),
-        );
-      }
-      const reveal = t + RO_FIRST + (k - 1) * RO_STEP + RO_REVEAL;
-      timers.push(
-        setTimeout(() => {
-          setRevealed(true);
-          Sound.play(isFinal ? "turn" : "dice", 0.6);
-        }, reveal),
-      );
-      t = reveal + (isFinal ? 0 : RO_TIE_HOLD);
-    });
-    timers.push(setTimeout(() => setDone(true), t + 1900));
-    return () => timers.forEach(clearTimeout);
-  }, [rolloff.id, total]);
-  if (done || !total) return null;
-  const round = rounds[roundIdx] ?? rounds[0];
-  const isFinal = roundIdx === total - 1;
-  const isTieBreak = roundIdx > 0;
-  const winnerName = names[rolloff.winner] ?? "Player";
-  const winnerColor = hexColor(armColorForActor(numPlayers, rolloff.winner));
-  const sub = revealed
-    ? isFinal
-      ? "Highest roll starts"
-      : "It's a tie — those players roll again!"
-    : isTieBreak
-      ? "Same number — roll again…"
-      : "Every player throws to see who starts…";
-  return (
-    <div className="rolloff">
-      <div className="rolloff-card">
-        <div className="rolloff-title">{isTieBreak ? "Tie-break!" : "Welcome!"}</div>
-        <div className="rolloff-sub">{sub}</div>
-        <div className="rolloff-players">
-          {round.actors.map((actor, i) => {
-            const color = hexColor(armColorForActor(numPlayers, actor));
-            const win = revealed && isFinal && actor === rolloff.winner;
-            const stillRolling = i >= settled;
-            return (
-              <div
-                key={actor}
-                className={`rolloff-player${win ? " win" : ""}${!stillRolling && !revealed ? " stopped" : ""}`}
-                style={win ? { borderColor: color } : undefined}
-              >
-                <Dice value={round.rolls[i]} rolling={stillRolling} size={42} />
-                <span className="rolloff-name">
-                  <span className="swatch" style={{ background: color }} /> {names[actor]}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-        {revealed && isFinal && (
-          <div className="rolloff-winner" style={{ color: winnerColor }}>
-            {winnerName} begins!
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function MatchScreen({
   hostApi,
   lobby,
-  rollDice,
-  skins,
   youName,
-  theme,
-  rolloff,
 }: {
   hostApi: PvpHostApiV1;
   lobby: LobbySnapshot;
-  rollDice?: () => void;
-  skins: string[];
   youName: string;
-  theme: string;
-  rolloff: RollOff | null;
 }) {
   const lobbyId = lobby.lobbyId;
   const gameState = lobby.raw.gameState!;
-  // Memoised on the encoded state / players so the 250ms countdown re-render doesn't churn the board.
-  const state = useMemo(() => decodeLudoState(gameState), [gameState]);
+  const state = useMemo(() => decodeUnoState(gameState), [gameState]);
   const yourActor = Math.max(0, lobby.players.findIndex((p) => p.isYou));
-  const isMyActor = state.currentActor === yourActor;
-  const rolling = lobby.phaseName === "WAITING_RANDOMNESS";
-  const roll = state.lastRoll; // 0 while waiting to roll, >0 once the roll is revealed
-  const waitingToRoll = rolling && roll === 0;
-  const revealing = rolling && roll > 0;
-  const awaitingMove = state.stage === STAGE_AWAIT_MOVE;
-  const yourTurn = isYourTurn(state, yourActor);
+  const yourHand = state.hands[yourActor] ?? [];
+  const canAct = isYourTurn(state, yourActor);
   const legal = useMemo(
-    () => (yourTurn ? legalPieceIds(state, yourActor, state.pendingRoll) : []),
-    [state, yourActor, yourTurn],
+    () => (canAct ? legalPlayIndices(state, yourActor, yourHand) : []),
+    [state, yourActor, yourHand, canAct],
   );
-  const turnColor = armColorForActor(state.numPlayers, state.currentActor);
+  const hasDrawn = state.stage === STAGE_DRAWN;
+
   const playersKey = lobby.players.map((p) => p.address).join(",");
   const names = useMemo(
     () => buildNames(lobby.players.slice(0, state.numPlayers), youName),
     [playersKey, state.numPlayers, youName],
   );
-  const turnName = names[state.currentActor] ?? "Player";
+  const turnName = names[state.currentPlayer] ?? "Player";
+  const turnColor = seatHex(state.currentPlayer);
+
+  const [pendingWild, setPendingWild] = useState<number | null>(null); // hand index awaiting a colour
 
   const submit = useCallback(
-    (pieceId: number) => hostApi.submitAction({ lobbyId, actionData: encodeAction(ACTION_MOVE, pieceId) }),
-    [hostApi, lobbyId],
-  );
-  const skip = useCallback(
-    () => hostApi.submitAction({ lobbyId, actionData: encodeAction(ACTION_SKIP, 0) }),
+    (kind: number, index = 0, color = 0) =>
+      hostApi.submitAction({ lobbyId, actionData: encodeAction(kind, index, color) }),
     [hostApi, lobbyId],
   );
 
-  // Soft turn countdown (only meaningful while a player must choose a move).
+  const onPlay = useCallback(
+    (index: number, code: number) => {
+      if (isWild(code)) {
+        Sound.play("click");
+        setPendingWild(index);
+        return;
+      }
+      // The "card placed" SFX + fly animation fire from UnoTable when the discard grows (covers every
+      // player), so we don't double it here.
+      submit(ACTION_PLAY, index);
+    },
+    [submit],
+  );
+  const chooseColor = (c: number) => {
+    if (pendingWild === null) return;
+    submit(ACTION_PLAY, pendingWild, c);
+    setPendingWild(null);
+  };
+  const onDraw = useCallback(() => {
+    Sound.play("draw");
+    submit(ACTION_DRAW);
+  }, [submit]);
+  const onPass = useCallback(() => {
+    Sound.play("click");
+    submit(ACTION_PASS);
+  }, [submit]);
+  // Call "ONU". Deliberately undecorated — the player must remember to press it when down to one card;
+  // it only counts if pressed during that window (enforced host-side). No hint is ever shown. The
+  // button lives above YOUR own timer bar (in UnoTable) — only you see yours, not your opponents'.
+  const onCallOnu = useCallback(() => {
+    Sound.play("click");
+    submit(ACTION_ONU);
+  }, [submit]);
+
+  // Soft turn countdown.
   const [left, setLeft] = useState(0);
   useEffect(() => {
     const t = setInterval(() => {
@@ -638,86 +410,81 @@ export function MatchScreen({
     return () => clearInterval(t);
   }, [state.deadline]);
 
-  // Chime once when it becomes your turn to act (roll or move).
-  const myTurnCue = isMyActor && (waitingToRoll || yourTurn);
+  // Chime when it becomes your turn.
   useEffect(() => {
-    if (myTurnCue) Sound.play("turn");
-  }, [myTurnCue]);
+    if (canAct) Sound.play("turn");
+  }, [canAct, state.currentPlayer]);
 
-  const canRoll = isMyActor && waitingToRoll;
-  const skipAvailable = awaitingMove && !isMyActor && left === 0;
+  // Reset a stale colour picker if the turn moved on.
+  useEffect(() => {
+    if (!canAct) setPendingWild(null);
+  }, [canAct]);
 
-  // Headline (top message box): whose turn, or the rolled number once it's revealed.
-  const headline =
-    roll > 0 && (revealing || awaitingMove)
-      ? isMyActor
-        ? `You rolled a ${roll}`
-        : `${turnName} rolled a ${roll}`
-      : isMyActor
-        ? "Your turn"
-        : `${turnName}'s turn`;
+  const pending = state.pendingDraw;
+  const headline = canAct
+    ? pending > 0
+      ? `💣 +${pending} coming your way!`
+      : hasDrawn
+        ? legal.length
+          ? "You drew — play it or pass"
+          : "You drew — no play, pass"
+        : "Your turn"
+    : `${turnName}'s turn`;
 
-  // Action prompt (bottom-centre): what to do right now.
-  let prompt: string;
-  if (canRoll) prompt = "Roll the dice";
-  else if (waitingToRoll) prompt = `${turnName} is rolling…`;
-  else if (revealing) prompt = isMyActor ? "Reading your options…" : "Reading the dice…";
-  else if (yourTurn) prompt = "Tap a highlighted figure to move it";
-  else if (awaitingMove)
-    prompt = skipAvailable ? "Turn stalled — anyone may skip it" : `${turnName} is choosing a move`;
-  else prompt = "";
+  const prompt = canAct
+    ? pending > 0
+      ? legal.length
+        ? `Counter with a +2/+4 — or take +${pending}`
+        : `No counter — take +${pending} cards`
+      : hasDrawn
+        ? legal.length
+          ? "Play the drawn card or pass"
+          : "Nothing to play — pass your turn"
+        : legal.length
+          ? "Tap a highlighted card, or draw"
+          : "No playable card — draw from the pile"
+    : `${turnName} is thinking…`;
 
   return (
     <div className="match">
       <div className="match-stage">
-        <BoardCanvas
+        <UnoTable
           state={state}
           yourActor={yourActor}
-          yourTurn={yourTurn}
-          legal={legal}
-          onPiece={submit}
-          skins={skins}
           names={names}
-          theme={theme}
+          yourHand={yourHand}
+          legal={legal}
+          onPlay={onPlay}
+          onDraw={onDraw}
+          onCallOnu={onCallOnu}
+          canAct={canAct}
         />
 
-        {rolloff && <RollOffOverlay rolloff={rolloff} names={names} numPlayers={state.numPlayers} />}
-
-        <div key={headline} className="message-box" style={{ borderColor: hexColor(turnColor) }}>
-          <span className="message-title" style={{ color: hexColor(turnColor) }}>
+        <div key={headline} className="message-box" style={{ borderColor: turnColor }}>
+          <span className="message-title" style={{ color: turnColor }}>
             {headline}
           </span>
         </div>
 
-        <div className="rail rail-float">
-          {Array.from({ length: state.numPlayers }, (_, a) => (
-            <PlayerPanel
-              key={a}
-              actor={a}
-              state={state}
-              name={names[a]}
-              isYou={lobby.players[a]?.isYou}
-              active={a === state.currentActor}
-              rolling={rolling}
-              awaitingMove={awaitingMove}
-            />
-          ))}
-        </div>
-
-        {/* Floating roll affordance in the lower third — the 3D die flies onto the board on click. */}
-        {canRoll && rollDice && (
-          <button
-            className="roll-fab"
-            onClick={() => {
-              Sound.play("click");
-              rollDice();
-            }}
-          >
-            <span className="roll-fab-die">🎲</span> Roll the dice
-          </button>
+        {pendingWild !== null && (
+          <div className="color-picker-overlay" onClick={() => setPendingWild(null)}>
+            <div className="color-picker" onClick={(e) => e.stopPropagation()}>
+              <span className="picker-title">Choose a colour</span>
+              <div className="picker-swatches">
+                {[0, 1, 2, 3].map((c) => (
+                  <button
+                    key={c}
+                    className="picker-swatch"
+                    style={{ background: COLOR_HEX[c] }}
+                    onClick={() => chooseColor(c)}
+                  >
+                    {COLOR_NAMES[c]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         )}
-
-        <span className="stage-hint">Drag to rotate · scroll to zoom</span>
       </div>
 
       <div className="control-bar">
@@ -727,22 +494,21 @@ export function MatchScreen({
         </div>
 
         <div className="control-center">
-          <span className="prompt" style={{ color: isMyActor ? hexColor(turnColor) : "var(--text)" }}>
+          <span className="prompt" style={{ color: canAct ? turnColor : "var(--text)" }}>
             {prompt}
           </span>
-          {awaitingMove && left > 0 && <Pill>⏱ {left}s</Pill>}
+          {canAct && left > 0 && <Pill>⏱ {left}s</Pill>}
         </div>
 
         <div className="control-right">
-          {skipAvailable && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                Sound.play("click");
-                skip();
-              }}
-            >
-              Skip turn
+          {canAct && hasDrawn && (
+            <Button variant="ghost" onClick={onPass}>
+              Pass
+            </Button>
+          )}
+          {canAct && !hasDrawn && (
+            <Button variant="ghost" onClick={onDraw}>
+              {pending > 0 ? `Take +${pending}` : "Draw card"}
             </Button>
           )}
         </div>
@@ -766,25 +532,25 @@ export function ResultScreen({
   const names = buildNames(lobby.players, youName);
   const winner = p ? p.shareBps.findIndex((s) => s === 10000) : -1;
   const iWon = winner >= 0 && !!lobby.players[winner]?.isYou;
-  const state = lobby.raw.gameState ? decodeLudoState(lobby.raw.gameState) : null;
-  const sumProg = (a: number) =>
-    state ? [0, 1, 2, 3].reduce((s, i) => s + Math.max(0, state.progress[a * 4 + i]), 0) : 0;
+  const state = lobby.raw.gameState ? decodeUnoState(lobby.raw.gameState) : null;
+  const cardsLeft = (a: number) => (state ? state.hands[a]?.length ?? 0 : 0);
 
-  // Final standings: winner first, then by pieces home, then total progress.
   const rows = Array.from({ length: n }, (_, a) => ({
     a,
     name: names[a],
-    color: armColorForActor(n, a),
-    home: state ? piecesHome(state, a) : 0,
-    prog: sumProg(a),
+    color: seatHex(a),
+    left: cardsLeft(a),
     isYou: !!lobby.players[a]?.isYou,
-  })).sort(
-    (x, y) =>
-      Number(y.a === winner) - Number(x.a === winner) || y.home - x.home || y.prog - x.prog || x.a - y.a,
-  );
+  })).sort((x, y) => Number(y.a === winner) - Number(x.a === winner) || x.left - y.left || x.a - y.a);
 
   const netPayout = fmt(p?.amounts?.[winner], dec);
   const medal = ["🥇", "🥈", "🥉", "4️⃣"];
+
+  // Sting once when the result lands.
+  useEffect(() => {
+    Sound.play(iWon ? "win" : "turn");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="screen">
@@ -797,12 +563,12 @@ export function ResultScreen({
               {rows.map((r, idx) => (
                 <div key={r.a} className={`lb-row${idx === 0 ? " lb-win" : ""}${r.isYou ? " lb-you" : ""}`}>
                   <span className="lb-rank">{medal[idx] ?? idx + 1}</span>
-                  <span className="swatch" style={{ background: hexColor(r.color) }} />
+                  <span className="swatch" style={{ background: r.color }} />
                   <span className="lb-name">
                     {r.name}
                     {r.isYou && <span className="you-tag">you</span>}
                   </span>
-                  <span className="lb-home">{r.home}/4 home</span>
+                  <span className="lb-home">{r.left} cards left</span>
                 </div>
               ))}
             </div>
