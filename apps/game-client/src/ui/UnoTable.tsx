@@ -41,34 +41,42 @@ const FLY_VARS: Record<FlyDir, CSSProperties> = {
 // them in a horizontal row; the left/right seats stack them in a vertical column (saves side space).
 const OPP_W = 56;
 
+// Opening deal: cards stream out one-by-one to each seat in round-robin order, with a soft tick each.
+const DEAL_PER_CARD = 50; // ms between dealt cards
+const DEAL_DURATION = 2000; // total hold before the first turn (mock waits this long too)
+
+interface DealInfo {
+  on: boolean; // is the opening deal animating?
+  base: number; // this seat's first-card delay (ms)
+  stride: number; // ms between this seat's own cards (= numPlayers * DEAL_PER_CARD)
+}
+
 /** A row (horizontal) or column (vertical) of face-down cards — an opponent's hand, flipped over.
- *  Side seats stack vertically and tilt each card 90° so they read like a player to your side. On
- *  narrow screens every seat uses a compact horizontal row (`w` shrinks, tilt 0) so nothing overlaps. */
-function FaceDownFan({ count, tilt = 0, w = OPP_W }: { count: number; tilt?: number; w?: number }) {
+ *  Each card sits in a wrapper that carries the overlap margin + the deal-in animation, while the
+ *  Card itself keeps its 90° tilt (so the deal transform never fights the rotation). On narrow screens
+ *  every seat uses a compact upright horizontal row (`w` shrinks, tilt 0) so nothing overlaps. */
+function FaceDownFan({ count, tilt = 0, w = OPP_W, deal }: { count: number; tilt?: number; w?: number; deal: DealInfo }) {
   const shown = Math.max(1, Math.min(count, 12));
   const h = Math.round(w * (32 / 22));
-  if (tilt !== 0) {
-    const step = shown > 7 ? Math.round(h * 0.3) : Math.round(h * 0.37);
-    return (
-      <div className="opp-fan vert">
-        {Array.from({ length: shown }, (_, i) => (
-          <Card
-            key={i}
-            faceDown
-            width={w}
-            className="opp-card"
-            style={{ marginTop: i ? step - h : 0, transform: `rotate(${tilt}deg)` }}
-          />
-        ))}
-      </div>
-    );
-  }
-  const step = shown > 7 ? Math.round(w * 0.42) : Math.round(w * 0.62);
+  const vertical = tilt !== 0;
+  const step = vertical
+    ? (shown > 7 ? Math.round(h * 0.3) : Math.round(h * 0.37))
+    : (shown > 7 ? Math.round(w * 0.42) : Math.round(w * 0.62));
   return (
-    <div className="opp-fan">
-      {Array.from({ length: shown }, (_, i) => (
-        <Card key={i} faceDown width={w} className="opp-card" style={{ marginLeft: i ? step - w : 0 }} />
-      ))}
+    <div className={`opp-fan${vertical ? " vert" : ""}`}>
+      {Array.from({ length: shown }, (_, i) => {
+        const overlap = vertical ? { marginTop: i ? step - h : 0 } : { marginLeft: i ? step - w : 0 };
+        const dealt = deal.on;
+        return (
+          <div
+            key={i}
+            className={`opp-card-wrap${dealt ? " dealt" : ""}`}
+            style={dealt ? { ...overlap, animationDelay: `${deal.base + i * deal.stride}ms` } : overlap}
+          >
+            <Card faceDown width={w} className="opp-card" style={vertical ? { transform: `rotate(${tilt}deg)` } : undefined} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -83,6 +91,7 @@ function OpponentSeat({
   skipped,
   topCard,
   narrow,
+  deal,
 }: {
   name: string;
   count: number;
@@ -93,6 +102,7 @@ function OpponentSeat({
   skipped: boolean;
   topCard: number;
   narrow: boolean;
+  deal: DealInfo;
 }) {
   // On narrow screens every seat is a compact horizontal row at the top; otherwise side seats tilt 90°.
   const tilt = narrow ? 0 : pos === "left" ? -90 : pos === "right" ? 90 : 0;
@@ -108,7 +118,7 @@ function OpponentSeat({
         <span className="opp-count">{count}</span>
       </div>
       {active && <TurnBar deadlineSec={deadlineSec} color={color} />}
-      <FaceDownFan count={count} tilt={tilt} w={fanW} />
+      <FaceDownFan count={count} tilt={tilt} w={fanW} deal={deal} />
       {skipped && <SkipFlash topCard={topCard} />}
     </div>
   );
@@ -216,6 +226,31 @@ export function UnoTable({
     return () => clearTimeout(t);
   }, [drawAnim]);
 
+  // Opening deal — runs once when the match mounts: cards stream out to every seat round-robin, each
+  // with a soft tick. `dealing` drives the staggered `.dealt` entrance on every card.
+  const [dealing, setDealing] = useState(true);
+  const dealStride = n * DEAL_PER_CARD;
+  useEffect(() => {
+    const done = setTimeout(() => setDealing(false), DEAL_DURATION);
+    const counts = [yourHand.length, ...opponents.map((p) => Math.min(state.hands[p]?.length ?? 0, 12))];
+    const ticks: ReturnType<typeof setTimeout>[] = [];
+    const rounds = Math.max(0, ...counts);
+    let order = 0;
+    for (let c = 0; c < rounds; c++) {
+      for (let s = 0; s < counts.length; s++) {
+        if (c < counts[s]) {
+          ticks.push(setTimeout(() => Sound.play("draw", 0.22), order * DEAL_PER_CARD));
+          order++;
+        }
+      }
+    }
+    return () => {
+      clearTimeout(done);
+      ticks.forEach(clearTimeout);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Single-row hand layout: card size depends on the viewport; the STEP between cards shrinks as the
   // hand grows so the whole row always fits `budget` — cards slide together (overlap) instead of wrapping
   // or spilling off-screen. The last card always shows full width; earlier cards reveal a `step` sliver.
@@ -243,6 +278,7 @@ export function UnoTable({
             skipped={state.lastSkipped === p}
             topCard={top}
             narrow={isNarrow}
+            deal={{ on: dealing, base: (i + 1) * DEAL_PER_CARD, stride: dealStride }}
           />
         ))}
       </div>
@@ -268,6 +304,14 @@ export function UnoTable({
             </div>
             {isWild(top) && <span className="discard-wildtag" style={{ color: activeHex }}>●</span>}
             {state.pendingDraw > 0 && <span className="stack-badge">💣 +{state.pendingDraw}</span>}
+            {state.winner !== -1 && (
+              <div className="win-flash" aria-hidden>
+                <span className="win-burst" style={{ borderColor: SEAT_HEX[state.winner % 4] }} />
+                <span className="win-flash-text" style={{ color: SEAT_HEX[state.winner % 4] }}>
+                  {state.winner === yourActor ? "You win!" : `${names[state.winner] ?? "Player"} wins!`}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -301,8 +345,11 @@ export function UnoTable({
             return (
               <div
                 key={`${i}-${code}`}
-                className="hand-slot"
-                style={{ width: i === yourHand.length - 1 ? cardW : cardStep }}
+                className={`hand-slot${dealing ? " dealt" : ""}`}
+                style={{
+                  width: i === yourHand.length - 1 ? cardW : cardStep,
+                  ...(dealing ? { animationDelay: `${i * dealStride}ms` } : {}),
+                }}
               >
                 <Card
                   code={code}

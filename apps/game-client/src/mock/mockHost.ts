@@ -23,6 +23,9 @@ const HUMAN = 0; // your seat
 // Pacing — unhurried so the player can read the table between moves and see whose turn it is.
 const BOT_DELAY = 2400; // a bot's think time before each of its actions (deliberately unhurried)
 const SKIP_PAUSE = 1100; // extra beat after a player is skipped, so you can see it land on them
+const WIN_REVEAL = 2600; // hold the match view after the winning card lands (card fly-in + win flourish)
+const DEAL_MS = 2100; // hold before the first turn so the opening deal animation finishes (client ~2.0s)
+                         // before the leaderboard, so you SEE the last card on the pile
 const FILL_MS = 2600; // a new "player" joins your open lobby this often
 const AUTOSTART_MS = 2200; // after you join someone's lobby, the host starts it
 
@@ -181,8 +184,12 @@ export class MockHost {
     this.balance = this.balance > stake ? this.balance - stake : 0n;
     this.paidOut = false;
     this.emit();
-    // Small beat before the first turn so the deal is visible.
-    this.matchTimer = setTimeout(() => this.loop(), 700);
+    // Hold before the first turn so the opening deal animation (client-side) plays out fully, then
+    // refresh the deadline so the deal time doesn't eat into the first player's turn timer.
+    this.matchTimer = setTimeout(() => {
+      if (this.match) this.match.deadline = Date.now() + this.match.turnMs;
+      this.loop();
+    }, DEAL_MS);
   }
 
   private leave(_id?: string) {
@@ -282,7 +289,7 @@ export class MockHost {
     const m = this.match;
     if (!m) return;
     if (m.winnerActor !== null) {
-      this.resolveWin();
+      this.revealWin(token);
       return;
     }
 
@@ -310,6 +317,18 @@ export class MockHost {
       step(m, m.es.currentPlayer, botFor(m));
       this.loop();
     }, delay);
+  }
+
+  /** Hold the match view after the winning card lands (so you see the last card on the pile + a win
+   *  flourish), THEN switch to the leaderboard. The snapshot still carries the match `gameState` with
+   *  `winner` set, so App stays on MatchScreen until resolveWin() flips the phase to RESOLVED. */
+  private revealWin(token: number) {
+    if (this.matchTimer) clearTimeout(this.matchTimer);
+    this.emit(); // winning snapshot: card on the pile, winner set, still in the match view
+    this.matchTimer = setTimeout(() => {
+      if (token !== this.loopToken) return;
+      this.resolveWin();
+    }, WIN_REVEAL);
   }
 
   /** Settle a finished match: credit the net pot to YOUR wallet if you won, then mark RESOLVED. */

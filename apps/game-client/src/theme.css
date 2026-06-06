@@ -750,6 +750,42 @@ body[data-bg="slate"] .felt::after {
   100% { transform: none; opacity: 1; }
 }
 
+/* ── Win flourish over the winning card on the pile (plays before the leaderboard) ── */
+.win-flash { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+.win-burst {
+  position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; border-radius: 50%;
+  border: 3px solid; transform: translate(-50%, -50%); opacity: 0;
+  animation: win-burst 1.5s cubic-bezier(0.1, 0.6, 0.3, 1) 0.4s 2;
+}
+@keyframes win-burst {
+  0% { width: 44px; height: 44px; opacity: 0.9; }
+  100% { width: 280px; height: 280px; opacity: 0; }
+}
+.win-flash-text {
+  position: absolute; left: 50%; top: -34px; transform: translateX(-50%);
+  font: 900 22px ui-sans-serif, system-ui, sans-serif; letter-spacing: -0.01em; white-space: nowrap;
+  text-shadow: 0 0 18px currentColor, 0 3px 8px rgba(0, 0, 0, 0.6);
+  animation: win-text 0.55s cubic-bezier(0.2, 1.5, 0.4, 1) 0.45s both;
+}
+@keyframes win-text {
+  from { opacity: 0; transform: translateX(-50%) translateY(16px) scale(0.65); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+/* ── Opening deal — cards stream from the centre deck out to every seat, one by one ── */
+.opp-card-wrap { flex: none; line-height: 0; }
+@keyframes deal-in {
+  from { transform: translate(var(--deal-x, 0), var(--deal-y, 0)) scale(0.4); opacity: 0; }
+  55% { opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+.dealt { animation: deal-in 0.46s cubic-bezier(0.18, 1, 0.32, 1) both; will-change: transform; }
+/* Direction each seat's cards arrive FROM (the deck sits in the centre). */
+.your-hand .dealt { --deal-y: -240px; }
+.seat-top .dealt, .seat-row .dealt { --deal-y: 170px; }
+.seat-left .dealt { --deal-x: 220px; }
+.seat-right .dealt { --deal-x: -220px; }
+
 /* ════════════════════════════════════════════════════════════════════════
    Mobile / narrow layout
    ════════════════════════════════════════════════════════════════════════ */

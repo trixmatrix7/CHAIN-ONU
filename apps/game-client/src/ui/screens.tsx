@@ -415,13 +415,25 @@ export function MatchScreen({
     if (canAct) Sound.play("turn");
   }, [canAct, state.currentPlayer]);
 
+  // Win flourish sound the moment the winner is revealed (during the hold before the leaderboard).
+  const won = state.winner !== -1;
+  useEffect(() => {
+    if (won) Sound.play("win");
+  }, [won]);
+
   // Reset a stale colour picker if the turn moved on.
   useEffect(() => {
     if (!canAct) setPendingWild(null);
   }, [canAct]);
 
+  const youWon = won && state.winner === yourActor;
+  const winnerName = won ? names[state.winner] ?? "Player" : "";
   const pending = state.pendingDraw;
-  const headline = canAct
+  const headline = won
+    ? youWon
+      ? "🎉 You win!"
+      : `🎉 ${winnerName} wins!`
+    : canAct
     ? pending > 0
       ? `💣 +${pending} coming your way!`
       : hasDrawn
@@ -431,7 +443,11 @@ export function MatchScreen({
         : "Your turn"
     : `${turnName}'s turn`;
 
-  const prompt = canAct
+  const prompt = won
+    ? youWon
+      ? "You played your last card!"
+      : `${winnerName} played their last card!`
+    : canAct
     ? pending > 0
       ? legal.length
         ? `Counter with a +2/+4 — or take +${pending}`
